@@ -26,7 +26,6 @@ Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then run
 the following commands from the repository root in PowerShell.
 
 ```powershell
-Set-Location code
 uv sync
 New-Item -ItemType Directory -Force models | Out-Null
 Invoke-WebRequest -Uri 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task' -OutFile models/hand_landmarker.task
@@ -34,7 +33,7 @@ uv run music-hands
 ```
 
 If the local virtual environment and model are already set up, launch directly
-from the `code/` directory with `.\.venv\Scripts\music-hands.exe`.
+from the repository root with `.\.venv\Scripts\music-hands.exe`.
 
 The detection model is provided by Google's
 [MediaPipe Hand Landmarker](https://developers.google.com/edge/mediapipe/solutions/vision/hand_landmarker?tab=Python).
