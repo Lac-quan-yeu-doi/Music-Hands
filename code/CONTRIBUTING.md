@@ -2,7 +2,8 @@
 
 ## Local checks
 
-Install the dependencies with `uv sync`. Run the following before committing.
+From the repository root, enter `code/` and install the dependencies with
+`uv sync`. Run the following from `code/` before committing.
 
 ```powershell
 uv run ruff check .
@@ -21,3 +22,4 @@ Prefer small, focused conventional commits, such as
 `feat: recognize fingertip gestures` or `fix: handle lost hand tracking`.
 
 Keep model binaries, virtual environments and caches out of version control.
+Save generated chat artifacts in the repository's `artifacts/` directory.
