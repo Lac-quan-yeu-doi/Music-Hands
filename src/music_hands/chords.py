@@ -17,6 +17,9 @@ CHORDS = {
     Gesture.RING: Chord("Am", ("A", "C", "E")),
     Gesture.PINKY: Chord("F", ("F", "A", "C")),
 }
+NO_CHORD = "none"
+GESTURES_BY_LABEL = {chord.name: gesture for gesture, chord in CHORDS.items()}
+LABELS = (*GESTURES_BY_LABEL, NO_CHORD)
 
 
 def chord_for_gesture(gesture: Gesture | None) -> Chord | None:

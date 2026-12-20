@@ -1,0 +1,115 @@
+"""Train and evaluate a chord classifier on independently captured takes."""
+
+import argparse
+import json
+from collections import Counter
+from collections.abc import Sequence
+from pathlib import Path
+
+import numpy as np
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import accuracy_score, classification_report, confusion_matrix, f1_score
+from sklearn.preprocessing import StandardScaler
+
+from music_hands.chords import CHORDS, LABELS, NO_CHORD
+from music_hands.classifier import ChordClassifier, extract_features
+from music_hands.collect import DEFAULT_DATASET
+from music_hands.dataset import Sample, load_samples, split_by_take
+from music_hands.gestures import recognize_pinch
+
+DEFAULT_CLASSIFIER = Path("../artifacts/chord_classifier.json")
+DEFAULT_REPORT = Path("../artifacts/chord_training_report.json")
+
+
+def fit_classifier(samples: Sequence[Sample]) -> ChordClassifier:
+    features = [extract_features(sample.landmarks) for sample in samples]
+    if not features or any(feature is None for feature in features):
+        raise ValueError("Training data contains invalid hand landmarks")
+    if {sample.label for sample in samples} != set(LABELS):
+        raise ValueError("Training data must include every chord and the none label")
+    x = np.asarray(features)
+    y = [sample.label for sample in samples]
+    scaler = StandardScaler().fit(x)
+    estimator = LogisticRegression(max_iter=1000, class_weight="balanced")
+    estimator.fit(scaler.transform(x), y)
+
+    # Fold feature scaling into the coefficients for portable JSON inference.
+    weights = estimator.coef_ / scaler.scale_
+    intercepts = estimator.intercept_ - weights @ scaler.mean_
+    return ChordClassifier(tuple(estimator.classes_), weights, intercepts)
+
+
+def evaluate(labels: list[str], predicted: list[str]) -> dict:
+    return {
+        "accuracy": accuracy_score(labels, predicted),
+        "macro_f1": f1_score(labels, predicted, labels=LABELS, average="macro", zero_division=0),
+        "per_label": classification_report(
+            labels, predicted, labels=LABELS, output_dict=True, zero_division=0
+        ),
+        "confusion_matrix": confusion_matrix(labels, predicted, labels=LABELS).tolist(),
+    }
+
+
+def train_and_evaluate(
+    samples: Sequence[Sample],
+    validation_fraction: float = 0.2,
+    seed: int = 42,
+    min_confidence: float = 0.65,
+) -> tuple[ChordClassifier, dict]:
+    training, validation = split_by_take(samples, validation_fraction, seed)
+    classifier = fit_classifier(training)
+    labels = [sample.label for sample in validation]
+    learned = [classifier.predict(sample.landmarks, min_confidence).label for sample in validation]
+    baseline = []
+    for sample in validation:
+        gesture = recognize_pinch(sample.landmarks)
+        baseline.append(CHORDS[gesture].name if gesture is not None else NO_CHORD)
+    report = {
+        "labels": LABELS,
+        "seed": seed,
+        "validation_fraction": validation_fraction,
+        "min_confidence": min_confidence,
+        "training_samples": len(training),
+        "validation_samples": len(validation),
+        "training_takes": sorted({sample.take for sample in training}),
+        "validation_takes": sorted({sample.take for sample in validation}),
+        "training_label_counts": dict(Counter(sample.label for sample in training)),
+        "validation_label_counts": dict(Counter(labels)),
+        "classifier": evaluate(labels, learned),
+        "geometry_baseline": evaluate(labels, baseline),
+    }
+    return classifier, report
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dataset", type=Path, default=DEFAULT_DATASET)
+    parser.add_argument("--output", type=Path, default=DEFAULT_CLASSIFIER)
+    parser.add_argument("--report", type=Path, default=DEFAULT_REPORT)
+    parser.add_argument("--validation-fraction", type=float, default=0.2)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--min-confidence", type=float, default=0.65)
+    args = parser.parse_args()
+    if not 0 < args.min_confidence <= 1:
+        parser.error("--min-confidence must be greater than 0 and at most 1")
+    if len({path.resolve() for path in (args.dataset, args.output, args.report)}) != 3:
+        parser.error("Dataset, classifier and report paths must be different")
+    try:
+        classifier, report = train_and_evaluate(
+            load_samples(args.dataset), args.validation_fraction, args.seed, args.min_confidence
+        )
+        classifier.save(args.output)
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        args.report.write_text(
+            json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+        )
+    except (OSError, ValueError) as error:
+        parser.exit(1, f"{error}\n")
+    print(f"Learned classifier macro F1: {report['classifier']['macro_f1']:.3f}")
+    print(f"Geometry baseline macro F1: {report['geometry_baseline']['macro_f1']:.3f}")
+    print(f"Classifier saved to {args.output}")
+    print(f"Report saved to {args.report}")
+
+
+if __name__ == "__main__":
+    main()

@@ -22,13 +22,17 @@ FINGERTIPS = {
 }
 
 
-def recognize_pinch(landmarks: Sequence[Point], threshold: float = 0.25) -> Gesture | None:
-    """Return the single pinched finger, using palm size to normalize distances."""
+def palm_scale(landmarks: Sequence[Point]) -> float | None:
     if len(landmarks) != 21:
         return None
+    size = (dist(landmarks[0], landmarks[9]) + dist(landmarks[5], landmarks[17])) / 2
+    return size if isfinite(size) and size > 0 else None
 
-    palm_size = (dist(landmarks[0], landmarks[9]) + dist(landmarks[5], landmarks[17])) / 2
-    if not isfinite(palm_size) or palm_size <= 0:
+
+def recognize_pinch(landmarks: Sequence[Point], threshold: float = 0.25) -> Gesture | None:
+    """Return the single pinched finger, using palm size to normalize distances."""
+    palm_size = palm_scale(landmarks)
+    if palm_size is None:
         return None
 
     thumb = landmarks[4]

@@ -10,11 +10,15 @@ readme = "README.md"
 requires-python = ">=3.11,<3.13"
 dependencies = [
     "mediapipe>=0.10.21,<0.11",
+    "numpy>=1.26,<3",
     "opencv-contrib-python>=4.8,<5",
+    "scikit-learn>=1.5,<2",
 ]
 
 [project.scripts]
 music-hands = "music_hands.app:main"
+music-hands-collect = "music_hands.collect:main"
+music-hands-train = "music_hands.train:main"
 
 [dependency-groups]
 dev = ["pytest>=8,<10", "ruff>=0.9,<1", "pymarkdownlnt>=0.9,<1"]
