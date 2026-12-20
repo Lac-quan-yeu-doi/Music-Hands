@@ -8,13 +8,17 @@ root before committing.
 ```powershell
 uv run ruff check .
 uv run ruff format --check .
-uv run pymarkdown --config .pymarkdown.json scan README.md CONTRIBUTING.md
+uv run pymarkdown --config .pymarkdown.json scan README.md CONTRIBUTING.md docs
 uv run pytest
 ```
 
 Use `uv run ruff format .` to format Python files. Keep gesture recognition
 and chord mapping independent of camera capture so they remain testable
 without a camera or model file.
+
+Update the [mapping reference](docs/chord-mapping.md) whenever chord labels or
+their gestures change. Keep the recognition design and training guide aligned
+with implementation changes.
 
 ## Commits
 

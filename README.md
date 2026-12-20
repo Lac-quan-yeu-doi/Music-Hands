@@ -8,13 +8,6 @@ stage detects a single hand and converts fingertip gestures into chords.
 Recognize a pinch between the thumb and one other fingertip. The output
 is the chord name and its three notes, with a live camera preview.
 
-| Gesture | Chord | Notes |
-| --- | --- | --- |
-| Thumb + index | C | C E G |
-| Thumb + middle | G | G B D |
-| Thumb + ring | Am | A C E |
-| Thumb + pinky | F | F A C |
-
 Use one visible hand and keep the other fingertips separated. No chord is
 selected when the hand is absent or there is no stable pinch.
 
@@ -48,60 +41,13 @@ uv run music-hands --camera 1 --pinch-threshold 0.25 --stable-ms 120
 
 `--model` accepts a different path to the Hand Landmarker model.
 
-## Train your gesture recognizer
+## Documentation
 
-The pretrained MediaPipe model provides 21 hand landmarks. The trainable
-classifier learns the chord for each hand configuration from examples you
-label. The existing geometric recognizer is available as a baseline.
+- [Gesture-to-chord mapping](docs/chord-mapping.md) — all gestures and their musical meanings.
+- [Gesture recognition design](docs/gesture-recognition-design.md) — detector, features, classifier and runtime architecture.
+- [Gesture training guide](docs/gesture-training-guide.md) — labeled data collection, training, evaluation and refinement.
 
-### 1. Collect labeled examples
-
-Run the collector from `code/`, the project root.
-
-```powershell
-uv run music-hands-collect
-```
-
-| Key | Label | Pose |
-| --- | --- | --- |
-| `1` | C | Thumb + index |
-| `2` | G | Thumb + middle |
-| `3` | Am | Thumb + ring |
-| `4` | F | Thumb + pinky |
-| `0` | none | Relaxed hand, open hand, fist or unclear gesture |
-
-Select a label, form the pose and press Space. Each take captures 30 tracked
-frames by default. Change your hand angle, position, distance and finger
-spacing between takes. Collect at least two independent takes per label,
-preferably 10 or more, and include realistic transition poses for `none`.
-Press `X` to cancel the current take or `Q` to exit. Completed takes append
-to `../artifacts/gesture_samples.jsonl`. The file contains landmarks and
-labels, with no camera images.
-
-### 2. Train and evaluate
-
-```powershell
-uv run music-hands-train
-```
-
-The trainer computes palm-normalized 3D landmark distances and trains a
-multiclass logistic regression classifier. Whole capture takes are held out
-for validation to avoid leaking neighboring frames between splits.
-
-The output in `../artifacts/` includes `chord_classifier.json` and
-`chord_training_report.json`. The report compares the classifier and geometry
-baseline on the same held-out examples, including accuracy, macro F1 and a
-confusion matrix. Collect additional takes and rerun training to refine the
-classifier. Test generalization using new sessions and hand positions.
-
-### 3. Test the learned classifier
-
-```powershell
-uv run music-hands --classifier ../artifacts/chord_classifier.json
-```
-
-Low-confidence predictions return no chord. Adjust `--min-confidence`
-(default `0.65`) and compare the classifier with the original geometry mode.
+Start with the mapping reference before collecting the first training dataset.
 
 ## Development
 

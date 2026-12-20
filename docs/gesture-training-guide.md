@@ -1,0 +1,134 @@
+# Gesture classifier training guide
+
+This guide covers the full data collection, training, validation and live evaluation process for the initial five-label gesture classifier. Read the [mapping reference](chord-mapping.md) before recording data and the [recognition design](gesture-recognition-design.md) for the model architecture.
+
+## 1. Prepare the environment
+
+Open PowerShell in the `code/` project root. The project's virtual environment and Hand Landmarker model should be available in `.venv/` and `models/` respectively. For a fresh installation, follow the setup instructions in the [project README](../README.md).
+
+Verify the collector and trainer are available.
+
+```powershell
+.\.venv\Scripts\music-hands-collect.exe --help
+.\.venv\Scripts\music-hands-train.exe --help
+```
+
+Place the camera above or facing the desk so that the full hand, including the wrist and all fingertips, is visible. Use comfortable hand positions and keep the camera stable. If multiple cameras are connected, use `--camera 1` or another appropriate device index.
+
+## 2. Collect labeled data
+
+Start the collector.
+
+```powershell
+.\.venv\Scripts\music-hands-collect.exe
+```
+
+### Collector controls
+
+| Key | Action |
+| --- | --- |
+| `1` | Select `C` |
+| `2` | Select `G` |
+| `3` | Select `Am` |
+| `4` | Select `F` |
+| `0` | Select `none` |
+| `Space` | Start a capture take |
+| `X` | Cancel the active take |
+| `Q` or `Esc` | Exit the collector |
+
+### Capture protocol
+
+1. Choose a chord label using the corresponding key.
+2. Form the gesture described in the [mapping reference](chord-mapping.md).
+3. Press Space and hold the gesture while making small natural movements.
+4. Wait for confirmation that the take is saved, then relax or move the hand before recording the next take.
+5. Repeat for every class, including the `none` class.
+
+Each completed take contains 30 valid frames by default, recorded at least 100 ms apart, and is assigned a unique take identifier. A complete take normally takes about three seconds. If tracking is lost, collection waits for valid landmarks again. Incomplete takes are discarded when canceled or the collector is closed.
+
+### Initial collection target
+
+Two distinct takes per label are needed for the trainer to create both training and validation data. The following is a recommended starting target for a useful initial experiment. It can be extended as needed.
+
+| Label | Takes | Samples per take | Total samples |
+| --- | --- | --- | --- |
+| C | 10 | 30 | 300 |
+| G | 10 | 30 | 300 |
+| Am | 10 | 30 | 300 |
+| F | 10 | 30 | 300 |
+| none | 10 | 30 | 300 |
+| **Total** | **50** | **30** | **1,500** |
+
+Vary the hand's angle, distance from the camera, location in the frame and finger spacing between takes. Include normal hand poses and transitions among the neutral examples. For ambiguous poses, choose `none` intentionally. Collect additional sessions if the recognition should generalize to different lighting, other hand positions or both hands individually.
+
+Keep the label consistent within a take. Do not switch chords during an active chord take. Use `X` to discard the take if the gesture changes or was recorded under the wrong label. The neutral class requires a visible hand. Frames without a detected hand are handled by the runtime and are skipped by the collector.
+
+### Dataset format
+
+Completed takes are appended to `../artifacts/gesture_samples.jsonl`. Each line contains a sample with the following fields.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `label` | String | One of `C`, `G`, `Am`, `F`, `none` |
+| `take` | String | Unique identifier shared by all frames in the same capture take |
+| `landmarks` | Array of 21 coordinate triplets | MediaPipe world landmarks in landmark index order |
+
+The saved dataset contains hand coordinates and labels. Camera image files are not saved. Capture can be resumed in another session, and completed takes are appended to the same file.
+
+Use `--samples-per-take` to change the number of frames per take and `--dataset` to select a different file.
+
+## 3. Train and validate
+
+After collecting examples for every class, run the trainer.
+
+```powershell
+.\.venv\Scripts\music-hands-train.exe
+```
+
+For a repeatable first run, the default settings use a validation fraction of `0.2`, split seed `42` and confidence threshold `0.65`. Entire capture takes stay in a single split, ensuring adjacent frames of a take are kept together. With ten takes per label, approximately eight per label will be used for training and two for validation.
+
+The training command reports learned-classifier macro F1 and geometry-baseline macro F1. It writes the following files outside the Git repository.
+
+| Artifact | Purpose |
+| --- | --- |
+| `../artifacts/gesture_samples.jsonl` | Original labeled samples |
+| `../artifacts/chord_classifier.json` | Trained classifier, label order and feature version |
+| `../artifacts/chord_training_report.json` | Split details, class counts and evaluation metrics |
+
+For experiments, `--dataset`, `--output` and `--report` allow different paths. `--validation-fraction` controls the held-out fraction. `--seed` controls reproducibility of the take split. Rerunning the command with default paths overwrites the previous classifier and report while preserving the original dataset.
+
+## 4. Interpret the evaluation report
+
+The learned classifier and geometry recognizer are evaluated against the same ground-truth labels.
+
+| Metric | What to look for |
+| --- | --- |
+| Accuracy | Overall fraction of correctly classified validation samples |
+| Macro F1 | Average of each class's F1 score, giving equal weight to all classes |
+| Precision | How often predictions of a specific chord are correct |
+| Recall | How often examples of a given chord are recognized correctly |
+| Confusion matrix | Rows represent expected labels and columns predicted labels, in the report's `labels` order |
+
+Pay particular attention to chord-to-chord mistakes and `none` samples incorrectly classified as chords, since those errors may produce unwanted notes when audio is introduced. Compare both recognition methods and inspect the per-label results before choosing a model for live use.
+
+## 5. Evaluate live recognition
+
+Launch the application with the trained classifier.
+
+```powershell
+.\.venv\Scripts\music-hands.exe --classifier ../artifacts/chord_classifier.json
+```
+
+Try all four chords separately and in the sequence `C`, `G`, `Am`, `F`. Observe the chord and confidence shown in the camera preview. Release the pinch, hold a neutral pose, make quick transitions and briefly move the hand out of the camera view. Verify the mapping, note output and that the active chord returns to `None` as appropriate.
+
+Use a fresh capture session for an honest real-world check. Compare the same gestures in the geometry baseline by running the application without `--classifier`.
+
+The confidence decision threshold can be adjusted using `--min-confidence`, and the stabilization delay using `--stable-ms`. The model's class probability is an estimate of its confidence. Confirm actual behavior using the held-out data and live tests.
+
+## 6. Refine the classifier
+
+If a chord is confused with another, capture additional takes of both gestures in the positions that caused the confusion. Add difficult neutral examples when the app falsely recognizes chords during transitions. Retrain on the expanded dataset and compare the new held-out results with the previous report. Preserve experimental reports using different `--report` paths when comparing runs.
+
+Use the same validation seed when comparing results with the same dataset. Adding takes can change the split, so a separate fresh test session is useful for comparisons after expanding the data.
+
+The implementation has passed synthetic training tests. Actual accuracy, false-positive rates and gesture transition latency will be measured after the first real collection session. The audio plugin remains a later development stage.
