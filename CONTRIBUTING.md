@@ -8,7 +8,7 @@ root before committing.
 ```powershell
 uv run ruff check .
 uv run ruff format --check .
-uv run pymarkdown --config .pymarkdown.json scan README.md CONTRIBUTING.md docs
+uv run pymarkdown --config .pymarkdown.json scan AGENTS.md README.md CONTRIBUTING.md docs
 uv run pytest
 ```
 

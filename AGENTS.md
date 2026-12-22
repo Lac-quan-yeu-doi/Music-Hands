@@ -1,0 +1,62 @@
+# Music Hands agent instructions
+
+## Project scope
+
+Music Hands is a Python project that recognizes single-hand gestures from a
+webcam and maps them to musical chords. The current stage displays the
+recognized chord and its notes. Audio playback, MIDI, and two-hand performance
+are future roadmap stages.
+
+The approved two-hand design in `docs/chord-mapping.md` uses the left-hand
+shape for the chord family and the right-hand shape for its variation. The
+musical input is the pair of hand shapes, regardless of hand position.
+
+Work from the Git repository root (`code/`). Read `README.md` and the relevant
+files in `docs/` before changing behavior.
+
+## Code structure
+
+- `camera.py` manages OpenCV capture, MediaPipe hand landmarks, and preview UI.
+- `gestures.py` handles normalized pinch distances and gesture stabilization.
+- `chords.py` defines chord labels, gestures, and musical notes.
+- `classifier.py` extracts landmark features and runs learned predictions.
+- `collect.py` and `dataset.py` capture, validate, and split labeled samples.
+- `train.py` trains and evaluates the classifier against the geometry baseline.
+- `app.py` connects camera capture, recognition, stabilization, and chord output.
+
+Source modules live in `src/music_hands/`. Tests live in `tests/`.
+
+## Development conventions
+
+- Use Python 3.11-compatible syntax and manage dependencies with `uv`.
+- Follow the Ruff configuration in `pyproject.toml`, including the 100-character
+  line length, import sorting, and existing formatting conventions.
+- Use type annotations and descriptive names consistent with the surrounding code.
+- Keep gesture recognition, chord mapping, and classifier logic independently
+  testable without a webcam or MediaPipe model file.
+- Keep training and validation capture takes disjoint. Preserve the feature
+  version and label order when maintaining classifier JSON compatibility.
+- Keep custom gesture identities independent of their musical assignments.
+  Collection and training use the same gesture names, and runtime loads chord
+  assignments from the mapping JSON file.
+- Update `docs/chord-mapping.md` when gesture or chord mappings change, and keep
+  the recognition design and training guide aligned with behavior changes.
+- Keep generated datasets, trained classifiers, and reports in `../artifacts/`.
+  Keep model binaries, virtual environments, and caches out of version control.
+- Follow the focused conventional commit style described in `CONTRIBUTING.md`.
+
+## Verification
+
+Run `uv sync` to prepare dependencies when needed. Run the following checks
+from the repository root before completing changes.
+
+```powershell
+uv run ruff check .
+uv run ruff format --check .
+uv run pymarkdown --config .pymarkdown.json scan AGENTS.md README.md CONTRIBUTING.md docs
+uv run pytest
+```
+
+Use `uv run ruff format .` to format Python files. Report any checks that fail
+or could not be run. Use synthetic landmarks or mocked camera frames for
+automated recognition tests.
