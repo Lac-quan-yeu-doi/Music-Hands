@@ -13,7 +13,7 @@ from sklearn.preprocessing import StandardScaler
 
 from music_hands.chords import CHORDS, LABELS, NO_CHORD
 from music_hands.classifier import ChordClassifier, extract_features
-from music_hands.collect import DEFAULT_DATASET
+from music_hands.collect import DEFAULT_DATASET, gesture_labels
 from music_hands.dataset import Sample, load_samples, split_by_take
 from music_hands.gestures import recognize_pinch
 
@@ -21,12 +21,12 @@ DEFAULT_CLASSIFIER = Path("../artifacts/chord_classifier.json")
 DEFAULT_REPORT = Path("../artifacts/chord_training_report.json")
 
 
-def fit_classifier(samples: Sequence[Sample]) -> ChordClassifier:
+def fit_classifier(samples: Sequence[Sample], labels: Sequence[str] = LABELS) -> ChordClassifier:
     features = [extract_features(sample.landmarks) for sample in samples]
     if not features or any(feature is None for feature in features):
         raise ValueError("Training data contains invalid hand landmarks")
-    if {sample.label for sample in samples} != set(LABELS):
-        raise ValueError("Training data must include every chord and the none label")
+    if {sample.label for sample in samples} != set(labels):
+        raise ValueError("Training data must include every gesture and the none label")
     x = np.asarray(features)
     y = [sample.label for sample in samples]
     scaler = StandardScaler().fit(x)
@@ -36,17 +36,21 @@ def fit_classifier(samples: Sequence[Sample]) -> ChordClassifier:
     # Fold feature scaling into the coefficients for portable JSON inference.
     weights = estimator.coef_ / scaler.scale_
     intercepts = estimator.intercept_ - weights @ scaler.mean_
+    if len(estimator.classes_) == 2:
+        # Binary logistic regression stores the log odds of the second class.
+        weights = np.vstack((np.zeros_like(weights), weights))
+        intercepts = np.concatenate(([0.0], intercepts))
     return ChordClassifier(tuple(estimator.classes_), weights, intercepts)
 
 
-def evaluate(labels: list[str], predicted: list[str]) -> dict:
+def evaluate(labels: list[str], predicted: list[str], classes: Sequence[str] = LABELS) -> dict:
     return {
         "accuracy": accuracy_score(labels, predicted),
-        "macro_f1": f1_score(labels, predicted, labels=LABELS, average="macro", zero_division=0),
+        "macro_f1": f1_score(labels, predicted, labels=classes, average="macro", zero_division=0),
         "per_label": classification_report(
-            labels, predicted, labels=LABELS, output_dict=True, zero_division=0
+            labels, predicted, labels=classes, output_dict=True, zero_division=0
         ),
-        "confusion_matrix": confusion_matrix(labels, predicted, labels=LABELS).tolist(),
+        "confusion_matrix": confusion_matrix(labels, predicted, labels=classes).tolist(),
     }
 
 
@@ -55,17 +59,21 @@ def train_and_evaluate(
     validation_fraction: float = 0.2,
     seed: int = 42,
     min_confidence: float = 0.65,
+    classes: Sequence[str] = LABELS,
 ) -> tuple[ChordClassifier, dict]:
-    training, validation = split_by_take(samples, validation_fraction, seed)
-    classifier = fit_classifier(training)
+    training, validation = split_by_take(samples, validation_fraction, seed, classes)
+    classifier = fit_classifier(training, classes)
     labels = [sample.label for sample in validation]
     learned = [classifier.predict(sample.landmarks, min_confidence).label for sample in validation]
-    baseline = []
-    for sample in validation:
-        gesture = recognize_pinch(sample.landmarks)
-        baseline.append(CHORDS[gesture].name if gesture is not None else NO_CHORD)
+    baseline_metrics = None
+    if set(classes) == set(LABELS):
+        baseline = []
+        for sample in validation:
+            gesture = recognize_pinch(sample.landmarks)
+            baseline.append(CHORDS[gesture].name if gesture is not None else NO_CHORD)
+        baseline_metrics = evaluate(labels, baseline, classes)
     report = {
-        "labels": LABELS,
+        "labels": classes,
         "seed": seed,
         "validation_fraction": validation_fraction,
         "min_confidence": min_confidence,
@@ -75,8 +83,8 @@ def train_and_evaluate(
         "validation_takes": sorted({sample.take for sample in validation}),
         "training_label_counts": dict(Counter(sample.label for sample in training)),
         "validation_label_counts": dict(Counter(labels)),
-        "classifier": evaluate(labels, learned),
-        "geometry_baseline": evaluate(labels, baseline),
+        "classifier": evaluate(labels, learned, classes),
+        "geometry_baseline": baseline_metrics,
     }
     return classifier, report
 
@@ -89,14 +97,22 @@ def main() -> None:
     parser.add_argument("--validation-fraction", type=float, default=0.2)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--min-confidence", type=float, default=0.65)
+    parser.add_argument(
+        "--gestures", nargs="+", help="Same custom gesture names used for collection"
+    )
     args = parser.parse_args()
     if not 0 < args.min_confidence <= 1:
         parser.error("--min-confidence must be greater than 0 and at most 1")
     if len({path.resolve() for path in (args.dataset, args.output, args.report)}) != 3:
         parser.error("Dataset, classifier and report paths must be different")
     try:
+        labels = gesture_labels(args.gestures)
         classifier, report = train_and_evaluate(
-            load_samples(args.dataset), args.validation_fraction, args.seed, args.min_confidence
+            load_samples(args.dataset, labels),
+            args.validation_fraction,
+            args.seed,
+            args.min_confidence,
+            labels,
         )
         classifier.save(args.output)
         args.report.parent.mkdir(parents=True, exist_ok=True)
@@ -106,7 +122,8 @@ def main() -> None:
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
     print(f"Learned classifier macro F1: {report['classifier']['macro_f1']:.3f}")
-    print(f"Geometry baseline macro F1: {report['geometry_baseline']['macro_f1']:.3f}")
+    if report["geometry_baseline"] is not None:
+        print(f"Geometry baseline macro F1: {report['geometry_baseline']['macro_f1']:.3f}")
     print(f"Classifier saved to {args.output}")
     print(f"Report saved to {args.report}")
 

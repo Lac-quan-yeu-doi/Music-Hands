@@ -2,6 +2,69 @@
 
 This guide covers the full data collection, training, validation and live evaluation process for the initial five-label gesture classifier. Read the [mapping reference](chord-mapping.md) before recording data and the [recognition design](gesture-recognition-design.md) for the model architecture.
 
+## Collect your own gestures
+
+For the approved two-hand chord design, see the
+[physical gesture vocabulary](chord-mapping.md#physical-gesture-vocabulary) and
+[first collection session](chord-mapping.md#first-collection-session).
+Collect both hands individually using the same pose labels. The current
+single-hand application can validate the resulting classifier using the
+starter chord bank.
+
+Choose names for the hand poses you want to recognize. For example, use
+`gesture_1`, `gesture_2`, `gesture_3`, and `gesture_4`. You can choose one to nine
+unique names. The collector automatically adds the neutral `none` class.
+
+Start the collector from `code/` in PowerShell.
+
+```powershell
+.\.venv\Scripts\music-hands-collect.exe --gestures gesture_1 gesture_2 gesture_3 gesture_4
+```
+
+Press `1` through `4` to select a gesture, make your chosen pose, and press
+Space. Hold the pose until the take is saved. Press `0` to collect neutral
+poses. Record at least two independent takes per label, preferably ten.
+Use the same names whenever you resume this dataset. Use `--dataset` to start
+a different collection with different labels.
+
+Train the classifier with the same names used during collection.
+
+```powershell
+.\.venv\Scripts\music-hands-train.exe --gestures gesture_1 gesture_2 gesture_3 gesture_4
+```
+
+The classifier recognizes the collected gesture names and includes the neutral
+class. The training report measures recognition of those gesture names.
+
+### Assign chords after collection
+
+Create `../artifacts/gesture_mapping.json` using the collected gesture names as
+keys. The following example assigns the four original chords to the collected
+gesture names.
+
+```json
+{
+  "gesture_1": "C",
+  "gesture_2": "G",
+  "gesture_3": "Am",
+  "gesture_4": "F"
+}
+```
+
+A chord beyond the original four can be specified with its name and three
+notes, for example `{"name": "Dm", "notes": ["D", "F", "A"]}`. Omit a gesture
+from the mapping to allow recognizing it without selecting a chord. `none`
+always selects no chord.
+
+Run live recognition using the saved classifier and mapping.
+
+```powershell
+.\.venv\Scripts\music-hands.exe --classifier ../artifacts/chord_classifier.json --mapping ../artifacts/gesture_mapping.json
+```
+
+Edit the mapping and restart the application whenever you want to change a
+chord assignment. The same dataset and trained classifier can be reused.
+
 ## 1. Prepare the environment
 
 Open PowerShell in the `code/` project root. The project's virtual environment and Hand Landmarker model should be available in `.venv/` and `models/` respectively. For a fresh installation, follow the setup instructions in the [project README](../README.md).

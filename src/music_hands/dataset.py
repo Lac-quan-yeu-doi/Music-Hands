@@ -19,8 +19,14 @@ class Sample:
     landmarks: tuple[Point, ...]
 
 
-def append_take(path: Path, label: str, take: str, frames: Sequence[Sequence[Point]]) -> None:
-    if label not in LABELS or not take or not frames:
+def append_take(
+    path: Path,
+    label: str,
+    take: str,
+    frames: Sequence[Sequence[Point]],
+    labels: Sequence[str] = LABELS,
+) -> None:
+    if label not in labels or not take or not frames:
         raise ValueError("A capture take must have a known label, identifier and frames")
     if any(extract_features(frame) is None for frame in frames):
         raise ValueError("Capture contains invalid hand landmarks")
@@ -33,7 +39,7 @@ def append_take(path: Path, label: str, take: str, frames: Sequence[Sequence[Poi
         file.write("\n".join(rows) + "\n")
 
 
-def load_samples(path: Path) -> list[Sample]:
+def load_samples(path: Path, labels: Sequence[str] = LABELS) -> list[Sample]:
     samples = []
     with path.open(encoding="utf-8") as file:
         for line_number, line in enumerate(file, start=1):
@@ -44,7 +50,7 @@ def load_samples(path: Path) -> list[Sample]:
                 label, take = row["label"], row["take"]
                 points = tuple(tuple(float(value) for value in point) for point in row["landmarks"])
                 if (
-                    label not in LABELS
+                    label not in labels
                     or not isinstance(take, str)
                     or not take
                     or any(len(point) != 3 for point in points)
@@ -58,7 +64,10 @@ def load_samples(path: Path) -> list[Sample]:
 
 
 def split_by_take(
-    samples: Sequence[Sample], validation_fraction: float = 0.2, seed: int = 42
+    samples: Sequence[Sample],
+    validation_fraction: float = 0.2,
+    seed: int = 42,
+    labels: Sequence[str] = LABELS,
 ) -> tuple[list[Sample], list[Sample]]:
     """Hold out whole takes for each chord to prevent adjacent-frame leakage."""
     if not 0 < validation_fraction < 1:
@@ -66,12 +75,14 @@ def split_by_take(
     take_labels = {}
     takes_by_label = defaultdict(set)
     for sample in samples:
+        if sample.label not in labels:
+            raise ValueError(f"Unknown gesture label {sample.label!r}")
         if take_labels.setdefault(sample.take, sample.label) != sample.label:
             raise ValueError(f"Take {sample.take} contains multiple labels")
         takes_by_label[sample.label].add(sample.take)
     rng = random.Random(seed)
     held_out = set()
-    for label in LABELS:
+    for label in labels:
         takes = sorted(takes_by_label[label])
         if len(takes) < 2:
             raise ValueError(f"Collect at least two independent takes for label {label!r}")

@@ -13,6 +13,10 @@ selected when the hand is absent or there is no stable pinch.
 
 Audio synthesis, performance controls and MIDI are future stages.
 
+The approved [two-hand chord design](docs/chord-mapping.md#two-hand-chord-instrument-approved-design)
+uses nine active poses on each hand to select 81 chords without relying on
+hand position. Two-hand recognition and playback are planned development stages.
+
 ## Setup
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then run
@@ -42,6 +46,10 @@ uv run music-hands --camera 1 --pinch-threshold 0.25 --stable-ms 120
 `--model` accepts a different path to the Hand Landmarker model.
 
 ## Documentation
+
+To collect your own gestures before assigning chords, follow the
+[custom gesture workflow](docs/gesture-training-guide.md#collect-your-own-gestures).
+Gesture names can be reused when chord assignments change.
 
 - [Gesture-to-chord mapping](docs/chord-mapping.md) — all gestures and their musical meanings.
 - [Gesture recognition design](docs/gesture-recognition-design.md) — detector, features, classifier and runtime architecture.

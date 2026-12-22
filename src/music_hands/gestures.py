@@ -3,8 +3,10 @@
 from collections.abc import Sequence
 from enum import StrEnum
 from math import dist, isfinite
+from typing import Generic, TypeVar
 
 Point = tuple[float, float, float]
+GestureLabel = TypeVar("GestureLabel", bound=str)
 
 
 class Gesture(StrEnum):
@@ -46,18 +48,18 @@ def recognize_pinch(landmarks: Sequence[Point], threshold: float = 0.25) -> Gest
     return pinched[0] if len(pinched) == 1 else None
 
 
-class GestureStabilizer:
+class GestureStabilizer(Generic[GestureLabel]):
     """Require a candidate to persist for a short time before publishing it."""
 
     def __init__(self, stable_ms: int = 120) -> None:
         if stable_ms < 0:
             raise ValueError("stable_ms must be nonnegative")
         self.stable_ms = stable_ms
-        self.active: Gesture | None = None
-        self._candidate: Gesture | None = None
+        self.active: GestureLabel | None = None
+        self._candidate: GestureLabel | None = None
         self._candidate_since = 0
 
-    def update(self, gesture: Gesture | None, timestamp_ms: int) -> Gesture | None:
+    def update(self, gesture: GestureLabel | None, timestamp_ms: int) -> GestureLabel | None:
         if gesture != self._candidate:
             self._candidate = gesture
             self._candidate_since = timestamp_ms

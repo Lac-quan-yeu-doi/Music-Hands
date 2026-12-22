@@ -4,7 +4,7 @@
 
 Recognize a single hand in a desk-facing camera, classify its gesture and return the associated musical chord. This stage establishes the recognition and chord output used by the future audio plugin.
 
-The current mapping contains four chords and a neutral class. See the [gesture-to-chord mapping](chord-mapping.md) for the exact gestures and musical meanings.
+The current mapping contains four chords and a neutral class. See the [current four-chord mapping](chord-mapping.md#current-four-chord-implementation) and the [starter chord bank](chord-mapping.md#starter-chord-bank). The approved [two-hand chord design](chord-mapping.md#two-hand-chord-instrument-approved-design) uses only simultaneous hand shapes. The left hand selects a chord family and the right hand selects its variation, giving 81 chord combinations from nine active poses on each hand.
 
 ## System architecture
 
@@ -72,6 +72,17 @@ The Hand Landmarker provides a fixed, pretrained landmark extractor. The five-cl
 6. Fold the scaler into the learned weights and export the classifier as JSON for runtime inference.
 
 The model artifact is compatible with the feature definition `palm-normalized-pairwise-distances-v1`. It contains label order, learned coefficients and intercepts. No serialized Python executable objects are required for inference.
+
+Custom gesture collections can specify up to nine named gestures plus `none`.
+Their classifier predicts gesture names, and the optional runtime JSON mapping
+assigns those names to chords. The geometry baseline is evaluated for the
+original chord labels.
+
+For the approved two-hand design, collect the nine shape labels and neutral
+pose on both hands individually. The future runtime will identify anatomical
+left and right hands, classify their shapes independently and resolve the pair
+into the full chord using the agreed formulas. The normalized distance features
+allow the musical mapping to be independent of hand position and orientation.
 
 Further refinement uses additional representative examples and retraining. The MediaPipe detector weights are kept fixed during this process.
 

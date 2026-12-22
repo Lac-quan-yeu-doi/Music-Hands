@@ -1,0 +1,11 @@
+{
+  "pinch_index": "C",
+  "pinch_middle": "G",
+  "pinch_ring": "Am",
+  "pinch_pinky": "F",
+  "count_1": {"name": "Dm", "notes": ["D", "F", "A"]},
+  "count_2": {"name": "Em", "notes": ["E", "G", "B"]},
+  "count_3": {"name": "Bdim", "notes": ["B", "D", "F"]},
+  "count_4": {"name": "D", "notes": ["D", "F#", "A"]},
+  "count_5": {"name": "E", "notes": ["E", "G#", "B"]}
+}

@@ -2,6 +2,7 @@
 
 import argparse
 from collections import Counter
+from collections.abc import Sequence
 from pathlib import Path
 from uuid import uuid4
 
@@ -11,16 +12,35 @@ from music_hands.dataset import append_take, load_samples
 from music_hands.gestures import Point
 
 DEFAULT_DATASET = Path("../artifacts/gesture_samples.jsonl")
-KEY_LABELS = dict(zip(map(ord, "12340"), LABELS, strict=True))
 WINDOW = "Music Hands - Collect Training Examples"
 
 
-def collect(camera_index: int, model: Path, dataset: Path, samples_per_take: int) -> None:
+def gesture_labels(gestures: Sequence[str] | None) -> tuple[str, ...]:
+    if gestures is None:
+        return LABELS
+    if (
+        not 1 <= len(gestures) <= 9
+        or any(not name.strip() or name != name.strip() or name == NO_CHORD for name in gestures)
+        or len(set(gestures)) != len(gestures)
+    ):
+        raise ValueError("Provide 1–9 unique gesture names, excluding the reserved 'none' label")
+    return (*gestures, NO_CHORD)
+
+
+def collect(
+    camera_index: int,
+    model: Path,
+    dataset: Path,
+    samples_per_take: int,
+    labels: Sequence[str] = LABELS,
+) -> None:
     from music_hands.camera import open_hand_camera, show_frame
 
-    counts = (
-        Counter(sample.label for sample in load_samples(dataset)) if dataset.exists() else Counter()
-    )
+    samples = load_samples(dataset, labels) if dataset.exists() else []
+    counts = Counter(sample.label for sample in samples)
+    take_counts = Counter(label for label, _ in {(sample.label, sample.take) for sample in samples})
+    key_labels = {ord(str(index)): name for index, name in enumerate(labels[:-1], start=1)}
+    key_labels[ord("0")] = NO_CHORD
     label = NO_CHORD
     recording: list[tuple[Point, ...]] | None = None
     next_sample_ms = 0
@@ -35,8 +55,9 @@ def collect(camera_index: int, model: Path, dataset: Path, samples_per_take: int
                 recording.append(frame.points)
                 next_sample_ms = frame.timestamp + 100
                 if len(recording) == samples_per_take:
-                    append_take(dataset, label, uuid4().hex, recording)
+                    append_take(dataset, label, uuid4().hex, recording, labels)
                     counts[label] += len(recording)
+                    take_counts[label] += 1
                     message = (
                         f"Saved {len(recording)} examples of {label}. Change pose for next take."
                     )
@@ -48,13 +69,14 @@ def collect(camera_index: int, model: Path, dataset: Path, samples_per_take: int
                 if recording is not None
                 else message
             )
-            totals = " | ".join(f"{name}: {counts[name]}" for name in LABELS)
             lines = (
                 f"Label: {label} | {'Hand detected' if frame.points else 'Show one hand'}",
-                "1: C  2: G  3: Am  4: F  0: none",
                 "Space: start a take | X: cancel | Q: quit",
                 progress,
-                totals,
+                *(
+                    f"{chr(key)}: {name} | {take_counts[name]} takes, {counts[name]} samples"
+                    for key, name in key_labels.items()
+                ),
             )
             key = show_frame(WINDOW, frame.image, lines)
             if key in (None, ord("q"), 27):
@@ -62,8 +84,8 @@ def collect(camera_index: int, model: Path, dataset: Path, samples_per_take: int
             if key == ord("x"):
                 recording = None
                 message = "Take canceled"
-            elif recording is None and key in KEY_LABELS:
-                label = KEY_LABELS[key]
+            elif recording is None and key in key_labels:
+                label = key_labels[key]
                 message = "Form the pose and press Space"
             elif recording is None and key == ord(" "):
                 recording = []
@@ -76,13 +98,20 @@ def main() -> None:
     parser.add_argument("--model", type=Path, default=Path("models/hand_landmarker.task"))
     parser.add_argument("--dataset", type=Path, default=DEFAULT_DATASET)
     parser.add_argument("--samples-per-take", type=int, default=30)
+    parser.add_argument("--gestures", nargs="+", help="Custom gesture names; key 0 is always none")
     args = parser.parse_args()
     if args.samples_per_take < 1:
         parser.error("--samples-per-take must be positive")
     if not args.model.is_file():
         parser.error(f"Model not found: {args.model}")
     try:
-        collect(args.camera, args.model, args.dataset, args.samples_per_take)
+        collect(
+            args.camera,
+            args.model,
+            args.dataset,
+            args.samples_per_take,
+            gesture_labels(args.gestures),
+        )
     except (OSError, RuntimeError, ValueError) as error:
         parser.exit(1, f"{error}\n")
 

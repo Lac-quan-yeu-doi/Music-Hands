@@ -8,9 +8,9 @@ import numpy as np
 import pytest
 
 from music_hands.app import run
-from music_hands.chords import GESTURES_BY_LABEL, LABELS, NO_CHORD
+from music_hands.chords import GESTURES_BY_LABEL, LABELS, NO_CHORD, load_mapping
 from music_hands.classifier import ChordClassifier, extract_features
-from music_hands.collect import collect
+from music_hands.collect import collect, gesture_labels
 from music_hands.dataset import Sample, append_take, load_samples, split_by_take
 from music_hands.gestures import FINGERTIPS, Point
 from music_hands.train import main as train_main
@@ -173,3 +173,47 @@ def test_live_recognition_uses_trained_classifier(
     output = capsys.readouterr().out
     assert "Chord: Am  A C E" in output
     assert "Chord: None" in output
+
+
+def test_custom_gesture_collection_training_and_mapping(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    classes = gesture_labels(["my-pose"])
+    frames = [
+        SimpleNamespace(points=pose("C"), image=None, timestamp=t) for t in (0, 10, 310, 410, 420)
+    ]
+    keys = iter((ord("1"), ord(" "), 255, 255, ord("q")))
+
+    @contextmanager
+    def fake_camera(camera_index, model):
+        yield iter(frames)
+
+    camera = SimpleNamespace(open_hand_camera=fake_camera, show_frame=lambda *args: next(keys))
+    monkeypatch.setitem(sys.modules, "music_hands.camera", camera)
+    dataset = tmp_path / "gestures.jsonl"
+    collect(0, Path("unused.task"), dataset, 2, classes)
+    assert [sample.label for sample in load_samples(dataset, classes)] == ["my-pose"] * 2
+    append_take(dataset, "my-pose", "second-pose", [pose("C")], classes)
+    for take in ("neutral-one", "neutral-two"):
+        append_take(dataset, NO_CHORD, take, [pose(NO_CHORD)], classes)
+    classifier, report = train_and_evaluate(load_samples(dataset, classes), classes=classes)
+    assert report["classifier"]["accuracy"] == pytest.approx(1.0)
+    assert report["geometry_baseline"] is None
+    model = tmp_path / "classifier.json"
+    classifier.save(model)
+    classifier = ChordClassifier.load(model)
+    assert classifier.predict(pose("C")).label == "my-pose"
+
+    mapping_file = tmp_path / "mapping.json"
+    mapping_file.write_text('{"my-pose": "G"}', encoding="utf-8")
+    frames = [SimpleNamespace(points=pose("C"), image=None, timestamp=0)]
+    keys = iter((ord("q"),))
+    run(0, Path("unused.task"), 0.25, 0, classifier, mapping=load_mapping(mapping_file, classes))
+    assert "Gesture: my-pose | Chord: G  G B D" in capsys.readouterr().out
+
+    mapping_file.write_text(
+        '{"my-pose": {"name": "Dm", "notes": ["D", "F", "A"]}}', encoding="utf-8"
+    )
+    keys = iter((ord("q"),))
+    run(0, Path("unused.task"), 0.25, 0, classifier, mapping=load_mapping(mapping_file, classes))
+    assert "Gesture: my-pose | Chord: Dm  D F A" in capsys.readouterr().out

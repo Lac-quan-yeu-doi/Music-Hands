@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from music_hands.chords import GESTURES_BY_LABEL, LABELS, NO_CHORD
+from music_hands.chords import GESTURES_BY_LABEL, NO_CHORD
 from music_hands.gestures import Gesture, Point, palm_scale
 
 FEATURE_PAIRS = tuple(combinations(range(21), 2))
@@ -72,13 +72,15 @@ class ChordClassifier:
             labels = tuple(payload["labels"])
             weights = np.asarray(payload["weights"], dtype=float)
             intercepts = np.asarray(payload["intercepts"], dtype=float)
-            shape = (len(LABELS), len(FEATURE_PAIRS))
+            shape = (len(labels), len(FEATURE_PAIRS))
             if (
                 payload["feature_version"] != FEATURE_VERSION
-                or set(labels) != set(LABELS)
-                or len(labels) != len(LABELS)
+                or len(labels) < 2
+                or any(not isinstance(label, str) or not label.strip() for label in labels)
+                or len(set(labels)) != len(labels)
+                or NO_CHORD not in labels
                 or weights.shape != shape
-                or intercepts.shape != (len(LABELS),)
+                or intercepts.shape != (len(labels),)
                 or not np.isfinite(weights).all()
                 or not np.isfinite(intercepts).all()
             ):
