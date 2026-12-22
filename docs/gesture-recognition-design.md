@@ -6,6 +6,10 @@ Recognize a single hand in a desk-facing camera, classify its gesture and return
 
 The current mapping contains four chords and a neutral class. See the [current four-chord mapping](chord-mapping.md#current-four-chord-implementation) and the [starter chord bank](chord-mapping.md#starter-chord-bank). The approved [two-hand chord design](chord-mapping.md#two-hand-chord-instrument-approved-design) uses only simultaneous hand shapes. The left hand selects a chord family and the right hand selects its variation, giving 81 chord combinations from nine active poses on each hand.
 
+The [project architecture](project-architecture.md) describes how this recognition
+pipeline will be shared by the data, training, testing and performance tasks,
+and how musical events will connect to internal audio and external instruments.
+
 ## System architecture
 
 ```mermaid

@@ -47,6 +47,10 @@ uv run music-hands --camera 1 --pinch-threshold 0.25 --stable-ms 120
 
 ## Documentation
 
+The [project architecture](docs/project-architecture.md) records the approved
+modular task structure, planned `msh` CLI, guided collection pipeline and
+audio/external-instrument integration design.
+
 To collect your own gestures before assigning chords, follow the
 [custom gesture workflow](docs/gesture-training-guide.md#collect-your-own-gestures).
 Gesture names can be reused when chord assignments change.
@@ -63,7 +67,9 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for linting, tests and commit guidelines.
 
 ## Roadmap
 
-- **Stage 1** - Hand gesture recognition and chord mapping.
-- **Stage 2** - Audio plugin and chord playback.
-- **Stage 3** - Two-hand performance and timing.
-- **Stage 4** - Expression, instrument options and MIDI.
+- **Stage 1** - Shared core, task packages, `msh` CLI and mapping configuration.
+- **Stage 2** - Guided dataset collection, labeling, preprocessing and validation.
+- **Stage 3** - Configurable training, model management and recognition testing.
+- **Stage 4** - Two-hand recognition and chord mapping.
+- **Stage 5** - Virtual instrument audio, external interfaces and integrated tests.
+- **Stage 6** - Live performance, session recording and additional instrument support.

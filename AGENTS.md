@@ -16,6 +16,11 @@ files in `docs/` before changing behavior.
 
 ## Code structure
 
+The approved target structure is documented in `docs/project-architecture.md`.
+It specifies the shared core, task-group packages, `msh` CLI, guided dataset
+pipeline and audio/external-interface boundaries. The following list describes
+the current implementation until that reorganization is complete.
+
 - `camera.py` manages OpenCV capture, MediaPipe hand landmarks, and preview UI.
 - `gestures.py` handles normalized pinch distances and gesture stabilization.
 - `chords.py` defines chord labels, gestures, and musical notes.

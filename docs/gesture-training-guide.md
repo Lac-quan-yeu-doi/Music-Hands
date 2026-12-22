@@ -2,6 +2,11 @@
 
 This guide covers the full data collection, training, validation and live evaluation process for the initial five-label gesture classifier. Read the [mapping reference](chord-mapping.md) before recording data and the [recognition design](gesture-recognition-design.md) for the model architecture.
 
+The approved [guided dataset pipeline](project-architecture.md#guided-dataset-collection)
+describes the planned hand-shape placeholders, automatic target labeling,
+review, preprocessing and `msh` commands. The commands in this guide describe
+the currently implemented manual collection and training workflow.
+
 ## Collect your own gestures
 
 For the approved two-hand chord design, see the
