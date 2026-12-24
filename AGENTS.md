@@ -35,17 +35,17 @@ Source modules live in `src/music_hands/`. Tests live in `tests/`.
 
 - Use Python 3.11-compatible syntax and manage dependencies with `uv`.
 - Follow the Ruff configuration in `pyproject.toml`, including the 100-character
-  line length, import sorting, and existing formatting conventions.
+line length, import sorting, and existing formatting conventions.
 - Use type annotations and descriptive names consistent with the surrounding code.
 - Keep gesture recognition, chord mapping, and classifier logic independently
-  testable without a webcam or MediaPipe model file.
+testable without a webcam or MediaPipe model file.
 - Keep training and validation capture takes disjoint. Preserve the feature
-  version and label order when maintaining classifier JSON compatibility.
+version and label order when maintaining classifier JSON compatibility.
 - Keep custom gesture identities independent of their musical assignments.
-  Collection and training use the same gesture names, and runtime loads chord
-  assignments from the mapping JSON file.
+Collection and training use the same gesture names, and runtime loads chord
+assignments from the mapping JSON file.
 - Update `docs/chord-mapping.md` when gesture or chord mappings change, and keep
-  the recognition design and training guide aligned with behavior changes.
+the recognition design and training guide aligned with behavior changes.
 - Treat `code/` as the entire workspace and the Git repository root. All files
   created by project commands, including datasets, images, models, reports,
   logs, caches and temporary files, must stay inside this directory.
@@ -72,3 +72,26 @@ automated recognition tests.
 
 Treat workspace containment as a required verification check. Run tests from
 `code/` so their temporary output stays in the ignored `.pytest-tmp/` directory.
+
+## Git Workflow
+
+- Commit changes after completing each meaningful, self-contained unit of work.
+- Create a commit whenever a feature, bug fix, refactoring, or significant improvement is implemented and verified.
+- Keep commits atomic, focused, and logically grouped.
+- Run relevant tests and validation before committing.
+- Review the staged changes before creating a commit.
+- Follow the Conventional Commits specification.
+- Always use the configured Git author and committer identity. Never override the configured username or email.
+- Do not automatically append AI co-author or generated-by trailers, unless required by project policy.
+- Do not commit credentials, secrets, temporary files, generated artifacts, or unrelated changes.
+- Do not amend existing commits, or rewrite Git history without explicit permission.
+- Update project progress and memory files at meaningful checkpoints and record relevant commit hashes.
+- Before completing a development task, ensure all verified changes belonging to that task are committed. 
+
+## Git Commit Policy
+
+- Always use the configured Git author and committer identity.
+- Never override `user.name` or `user.email`.
+- Never set custom `GIT_AUTHOR_*` or `GIT_COMMITTER_*` environment variables.
+- Preserve any attribution required by the project's policies.
+- Never rewrite Git history without explicit user permission.
