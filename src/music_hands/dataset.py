@@ -9,6 +9,7 @@ from pathlib import Path
 
 from music_hands.chords import LABELS
 from music_hands.classifier import extract_features
+from music_hands.core.workspace import workspace_output
 from music_hands.gestures import Point
 
 
@@ -30,6 +31,7 @@ def append_take(
         raise ValueError("A capture take must have a known label, identifier and frames")
     if any(extract_features(frame) is None for frame in frames):
         raise ValueError("Capture contains invalid hand landmarks")
+    path = workspace_output(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     rows = [
         json.dumps({"label": label, "take": take, "landmarks": frame}, allow_nan=False)

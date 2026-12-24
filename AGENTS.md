@@ -46,8 +46,12 @@ Source modules live in `src/music_hands/`. Tests live in `tests/`.
   assignments from the mapping JSON file.
 - Update `docs/chord-mapping.md` when gesture or chord mappings change, and keep
   the recognition design and training guide aligned with behavior changes.
-- Keep generated datasets, trained classifiers, and reports in `../artifacts/`.
-  Keep model binaries, virtual environments, and caches out of version control.
+- Treat `code/` as the entire workspace and the Git repository root. All files
+  created by project commands, including datasets, images, models, reports,
+  logs, caches and temporary files, must stay inside this directory.
+- Default generated outputs to the ignored `artifacts/` directory. Resolve
+  output paths before writing and reject paths that escape the workspace.
+  Keep generated artifacts, model binaries, environments and caches out of Git.
 - Follow the focused conventional commit style described in `CONTRIBUTING.md`.
 
 ## Verification
@@ -65,3 +69,6 @@ uv run pytest
 Use `uv run ruff format .` to format Python files. Report any checks that fail
 or could not be run. Use synthetic landmarks or mocked camera frames for
 automated recognition tests.
+
+Treat workspace containment as a required verification check. Run tests from
+`code/` so their temporary output stays in the ignored `.pytest-tmp/` directory.

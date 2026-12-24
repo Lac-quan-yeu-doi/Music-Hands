@@ -30,7 +30,7 @@ uv run msh data collect --hand left --pose count_2 --takes 1 --samples 3
 4. Use N before capture to skip a target for this session. Q or Esc quits
    without saving an unfinished or unconfirmed take.
 
-By default, the collector saves to `../artifacts/datasets/chord-poses/`.
+By default, the collector saves to `artifacts/datasets/chord-poses/`.
 Each accepted take contains numbered PNG hand crops and a `samples.jsonl`
 manifest with the pose label, anatomical hand, take and session identifiers,
 timestamps and world landmarks. The visible guide and status text stay out
@@ -47,7 +47,7 @@ The existing landmark trainer accepts the guided dataset directory directly
 once all ten pose labels have enough independent takes.
 
 ```powershell
-uv run music-hands-train --dataset ../artifacts/datasets/chord-poses --output ../artifacts/chord_poses_classifier.json --report ../artifacts/chord_poses_report.json --gestures count_1 count_2 count_3 count_4 count_5 pinch_index pinch_middle pinch_ring pinch_pinky
+uv run music-hands-train --dataset artifacts/datasets/chord-poses --output artifacts/chord_poses_classifier.json --report artifacts/chord_poses_report.json --gestures count_1 count_2 count_3 count_4 count_5 pinch_index pinch_middle pinch_ring pinch_pinky
 ```
 
 ## Collect your own gestures
@@ -86,7 +86,7 @@ class. The training report measures recognition of those gesture names.
 
 ### Assign chords after collection
 
-Create `../artifacts/gesture_mapping.json` using the collected gesture names as
+Create `artifacts/gesture_mapping.json` using the collected gesture names as
 keys. The following example assigns the four original chords to the collected
 gesture names.
 
@@ -107,7 +107,7 @@ always selects no chord.
 Run live recognition using the saved classifier and mapping.
 
 ```powershell
-.\.venv\Scripts\music-hands.exe --classifier ../artifacts/chord_classifier.json --mapping ../artifacts/gesture_mapping.json
+.\.venv\Scripts\music-hands.exe --classifier artifacts/chord_classifier.json --mapping artifacts/gesture_mapping.json
 ```
 
 Edit the mapping and restart the application whenever you want to change a
@@ -176,7 +176,7 @@ Keep the label consistent within a take. Do not switch chords during an active c
 
 ### Dataset format
 
-Completed takes are appended to `../artifacts/gesture_samples.jsonl`. Each line contains a sample with the following fields.
+Completed takes are appended to `artifacts/gesture_samples.jsonl`. Each line contains a sample with the following fields.
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -198,13 +198,13 @@ After collecting examples for every class, run the trainer.
 
 For a repeatable first run, the default settings use a validation fraction of `0.2`, split seed `42` and confidence threshold `0.65`. Entire capture takes stay in a single split, ensuring adjacent frames of a take are kept together. With ten takes per label, approximately eight per label will be used for training and two for validation.
 
-The training command reports learned-classifier macro F1 and geometry-baseline macro F1. It writes the following files outside the Git repository.
+The training command reports learned-classifier macro F1 and geometry-baseline macro F1. It writes the following files under the ignored `artifacts/` directory in `code/`.
 
 | Artifact | Purpose |
 | --- | --- |
-| `../artifacts/gesture_samples.jsonl` | Original labeled samples |
-| `../artifacts/chord_classifier.json` | Trained classifier, label order and feature version |
-| `../artifacts/chord_training_report.json` | Split details, class counts and evaluation metrics |
+| `artifacts/gesture_samples.jsonl` | Original labeled samples |
+| `artifacts/chord_classifier.json` | Trained classifier, label order and feature version |
+| `artifacts/chord_training_report.json` | Split details, class counts and evaluation metrics |
 
 For experiments, `--dataset`, `--output` and `--report` allow different paths. `--validation-fraction` controls the held-out fraction. `--seed` controls reproducibility of the take split. Rerunning the command with default paths overwrites the previous classifier and report while preserving the original dataset.
 
@@ -227,7 +227,7 @@ Pay particular attention to chord-to-chord mistakes and `none` samples incorrect
 Launch the application with the trained classifier.
 
 ```powershell
-.\.venv\Scripts\music-hands.exe --classifier ../artifacts/chord_classifier.json
+.\.venv\Scripts\music-hands.exe --classifier artifacts/chord_classifier.json
 ```
 
 Try all four chords separately and in the sequence `C`, `G`, `Am`, `F`. Observe the chord and confidence shown in the camera preview. Release the pinch, hold a neutral pose, make quick transitions and briefly move the hand out of the camera view. Verify the mapping, note output and that the active chord returns to `None` as appropriate.

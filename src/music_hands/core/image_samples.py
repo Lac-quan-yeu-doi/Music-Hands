@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
+from music_hands.core.workspace import workspace_output
 from music_hands.gestures import Point
 
 
@@ -33,6 +34,7 @@ def save_image_take(
     """Publish a take only after all images and metadata have been written."""
     if not samples or hand not in {"left", "right"} or not label or not session:
         raise ValueError("A take needs a session, hand, pose label and samples")
+    dataset = workspace_output(dataset)
     dataset.mkdir(parents=True, exist_ok=True)
     take = f"take-{uuid4().hex}"
     destination = dataset / take

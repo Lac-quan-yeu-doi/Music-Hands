@@ -94,7 +94,7 @@ collector accepts one visible hand at a time. Record examples from each hand
 individually, using the same pose labels and a dedicated dataset.
 
 ```powershell
-.\.venv\Scripts\music-hands-collect.exe --dataset ../artifacts/chord_poses.jsonl --gestures count_1 count_2 count_3 count_4 count_5 pinch_index pinch_middle pinch_ring pinch_pinky
+.\.venv\Scripts\music-hands-collect.exe --dataset artifacts/chord_poses.jsonl --gestures count_1 count_2 count_3 count_4 count_5 pinch_index pinch_middle pinch_ring pinch_pinky
 ```
 
 Press keys 1 through 9 to select the corresponding physical pose, or 0 for
@@ -105,7 +105,7 @@ from the camera across takes.
 Train the classifier using the same gesture names.
 
 ```powershell
-.\.venv\Scripts\music-hands-train.exe --dataset ../artifacts/chord_poses.jsonl --output ../artifacts/chord_poses_classifier.json --report ../artifacts/chord_poses_report.json --gestures count_1 count_2 count_3 count_4 count_5 pinch_index pinch_middle pinch_ring pinch_pinky
+.\.venv\Scripts\music-hands-train.exe --dataset artifacts/chord_poses.jsonl --output artifacts/chord_poses_classifier.json --report artifacts/chord_poses_report.json --gestures count_1 count_2 count_3 count_4 count_5 pinch_index pinch_middle pinch_ring pinch_pinky
 ```
 
 The same training samples can be reused if the musical assignments change.
@@ -137,7 +137,7 @@ the physical gestures with the existing application.
 Evaluate the direct chord mapping with the trained classifier.
 
 ```powershell
-.\.venv\Scripts\music-hands.exe --classifier ../artifacts/chord_poses_classifier.json --mapping docs/chord-bank-c-major.json
+.\.venv\Scripts\music-hands.exe --classifier artifacts/chord_poses_classifier.json --mapping docs/chord-bank-c-major.json
 ```
 
 ## Current four-chord implementation

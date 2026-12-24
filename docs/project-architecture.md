@@ -276,7 +276,7 @@ shared core. Training and validation partitions keep complete independent
 takes together. Report coverage by gesture and hand and reserve independent
 collection sessions for final evaluation when sufficient data is available.
 
-Generated data and models live in the existing sibling `artifacts/` directory.
+Generated data and models live in `artifacts/` inside the `code/` workspace.
 
 ```text
 artifacts/

@@ -10,6 +10,7 @@ import numpy as np
 from music_hands.camera import HandFrame, open_hand_camera, show_frame
 from music_hands.classifier import extract_features
 from music_hands.core.image_samples import ImageSample, save_image_take, saved_takes
+from music_hands.core.workspace import ARTIFACTS, workspace_output
 from music_hands.tasks.data.guide import POSES, draw_guide
 
 WINDOW = "Music Hands - Guided Image Collection"
@@ -37,7 +38,7 @@ def crop_hand(frame: HandFrame, hand: str) -> np.ndarray | None:
 
 
 def configure(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--dataset", type=Path, default=Path("../artifacts/datasets/chord-poses"))
+    parser.add_argument("--dataset", type=Path, default=ARTIFACTS / "datasets/chord-poses")
     parser.add_argument("--model", type=Path, default=Path("models/hand_landmarker.task"))
     parser.add_argument("--camera", type=int, default=0)
     parser.add_argument("--hand", choices=("both", "left", "right"), default="both")
@@ -76,6 +77,7 @@ def review_preview(frame: np.ndarray, crop: np.ndarray) -> np.ndarray:
 def run(args: argparse.Namespace) -> None:
     if args.takes < 1 or args.samples < 1:
         raise ValueError("--takes and --samples must be positive")
+    args.dataset = workspace_output(args.dataset)
     targets = iter(_targets(args))
     target = next(targets, None)
     if target is None:

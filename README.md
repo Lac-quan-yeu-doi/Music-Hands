@@ -68,6 +68,9 @@ Follow the on-screen hand-shape guide, press Space to capture, then Enter to
 save the reviewed take. See the [image collection guide](docs/gesture-training-guide.md#guided-image-collection)
 for controls, output files and resuming.
 
+Run project commands from `code/`. Generated data and models default to its
+ignored `artifacts/` directory. Custom output paths must resolve inside `code/`.
+
 - [Gesture-to-chord mapping](docs/chord-mapping.md) — all gestures and their musical meanings.
 - [Gesture recognition design](docs/gesture-recognition-design.md) — detector, features, classifier and runtime architecture.
 - [Gesture training guide](docs/gesture-training-guide.md) — labeled data collection, training, evaluation and refinement.
