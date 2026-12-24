@@ -2,10 +2,53 @@
 
 This guide covers the full data collection, training, validation and live evaluation process for the initial five-label gesture classifier. Read the [mapping reference](chord-mapping.md) before recording data and the [recognition design](gesture-recognition-design.md) for the model architecture.
 
-The approved [guided dataset pipeline](project-architecture.md#guided-dataset-collection)
-describes the planned hand-shape placeholders, automatic target labeling,
-review, preprocessing and `msh` commands. The commands in this guide describe
-the currently implemented manual collection and training workflow.
+The [guided dataset pipeline](project-architecture.md#guided-dataset-collection)
+describes the broader workflow. Use guided collection for images and landmarks,
+or use the manual collector below for landmark-only datasets.
+
+## Guided image collection
+
+Run from the repository root after installing dependencies and the Hand
+Landmarker model. The default target is five takes of 30 images for each of the
+ten poses on each hand.
+
+```powershell
+uv run msh data collect
+```
+
+For a short trial, capture three images of the left-hand D pose.
+
+```powershell
+uv run msh data collect --hand left --pose count_2 --takes 1 --samples 3
+```
+
+1. Hold the requested hand in the camera and use the translucent pose guide.
+2. Press Space when ready. The collector counts down for one second and samples
+   valid frames at least 100 ms apart. It pauses when the requested hand is
+   absent, cropped, too small or accompanied by another detected hand.
+3. Inspect the last crop. Press Enter to save the take or R to retry.
+4. Use N before capture to skip a target for this session. Q or Esc quits
+   without saving an unfinished or unconfirmed take.
+
+By default, the collector saves to `../artifacts/datasets/chord-poses/`.
+Each accepted take contains numbered PNG hand crops and a `samples.jsonl`
+manifest with the pose label, anatomical hand, take and session identifiers,
+timestamps and world landmarks. The visible guide and status text stay out
+of saved images. Captures use a mirrored preview and matching crop. Hand
+labels and landmark metadata come from the requested pose and the detected
+hand. See the [MediaPipe Hand Landmarker documentation](https://developers.google.com/edge/mediapipe/solutions/vision/hand_landmarker?tab=Python).
+
+Repeat the command with the same dataset and target counts to resume. Saved
+takes count toward the target for each hand and pose. Use `--dataset` to select
+a separate collection, or increase `--takes` to add examples to an existing one.
+Use `--camera` or `--model` if your camera or model path differs.
+
+The existing landmark trainer accepts the guided dataset directory directly
+once all ten pose labels have enough independent takes.
+
+```powershell
+uv run music-hands-train --dataset ../artifacts/datasets/chord-poses --output ../artifacts/chord_poses_classifier.json --report ../artifacts/chord_poses_report.json --gestures count_1 count_2 count_3 count_4 count_5 pinch_index pinch_middle pinch_ring pinch_pinky
+```
 
 ## Collect your own gestures
 

@@ -40,6 +40,11 @@ def append_take(
 
 
 def load_samples(path: Path, labels: Sequence[str] = LABELS) -> list[Sample]:
+    if path.is_dir():
+        manifests = sorted(path.glob("take-*/samples.jsonl"))
+        if not manifests:
+            raise ValueError(f"No saved capture takes in {path}")
+        return [sample for manifest in manifests for sample in load_samples(manifest, labels)]
     samples = []
     with path.open(encoding="utf-8") as file:
         for line_number, line in enumerate(file, start=1):

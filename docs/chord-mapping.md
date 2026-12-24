@@ -85,9 +85,9 @@ the neutral examples.
 
 ## First collection session
 
-The [guided collection design](project-architecture.md#guided-dataset-collection)
-defines the planned hand-shape placeholder interface and dataset workflow. The
-following commands use the existing manual collector and trainer.
+Use the [guided image collector](gesture-training-guide.md#guided-image-collection)
+to record hand crops and landmarks with on-screen pose placeholders. The
+following commands use the manual landmark collector and trainer.
 
 Collect the nine physical gestures and the neutral pose. The current
 collector accepts one visible hand at a time. Record examples from each hand
