@@ -22,19 +22,28 @@ For a short trial, capture three images of the left-hand D pose.
 uv run msh data collect --hand left --pose count_2 --takes 1 --samples 3
 ```
 
-1. Hold the requested hand in the camera and use the translucent pose guide.
+1. Hold the requested hand in the camera and match the translucent hand
+   silhouette. The landmarks turn green and the status reads
+   `Ready - press Space` when the hand can be sampled. Otherwise the status
+   explains what to fix, such as showing the other hand, keeping only one hand
+   in view or moving the whole hand inside the frame.
 2. Press Space when ready. The collector counts down for one second and samples
    valid frames at least 100 ms apart. It pauses when the requested hand is
-   absent, cropped, too small or accompanied by another detected hand.
+   absent, cropped, too small or accompanied by another detected hand. Space
+   shows the reason it cannot start when the hand is not ready.
 3. Inspect the last crop. Press Enter to save the take or R to retry.
 4. Use N before capture to skip a target for this session. Q or Esc quits
    without saving an unfinished or unconfirmed take.
 
-By default, the collector saves to `artifacts/datasets/chord-poses/`.
+By default, the collector saves to `artifacts/datasets/chord-poses/` and
+prints the resolved directory at startup. Takes appear there only after you
+confirm them with Enter.
 Each accepted take contains numbered PNG hand crops and a `samples.jsonl`
 manifest with the pose label, anatomical hand, take and session identifiers,
-timestamps and world landmarks. The visible guide and status text stay out
-of saved images. Captures use a mirrored preview and matching crop. Hand
+timestamps and world landmarks. The visible guide, landmarks and status text
+stay out of saved images. Captures use a mirrored preview and matching crop.
+MediaPipe detects handedness on the unmirrored camera frame, so the requested
+hand matches your anatomical hand. Hand
 labels and landmark metadata come from the requested pose and the detected
 hand. See the [MediaPipe Hand Landmarker documentation](https://developers.google.com/edge/mediapipe/solutions/vision/hand_landmarker?tab=Python).
 

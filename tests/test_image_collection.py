@@ -2,17 +2,19 @@ import json
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
 import pytest
 
+from music_hands import camera
 from music_hands.camera import HandFrame
 from music_hands.cli import main
 from music_hands.core.image_samples import ImageSample, save_image_take, saved_takes
 from music_hands.dataset import load_samples
 from music_hands.tasks.data import collect
-from music_hands.tasks.data.guide import POSES
+from music_hands.tasks.data.guide import POSES, draw_guide
 
 
 def test_guided_capture_saves_reviewed_unannotated_images_and_resumes(
@@ -87,3 +89,88 @@ def test_failed_take_does_not_publish_a_partial_dataset(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         save_image_take(tmp_path, "session", "left", "count_2", (valid, invalid))
     assert list(tmp_path.iterdir()) == []
+
+
+def test_collector_explains_why_a_hand_cannot_be_sampled() -> None:
+    image = np.zeros((240, 320, 3), dtype=np.uint8)
+    points = tuple((i / 20, (i % 5) / 8, 0.0) for i in range(21))
+    image_points = tuple((0.25 + i / 40, 0.3 + (i % 5) / 10) for i in range(21))
+    left = HandFrame(image, points, 0, image_points, "left")
+    assert collect.hand_problem(left, "left") is None
+    assert "only one hand" in collect.hand_problem(HandFrame(image, (), 0, hand_count=2), "left")
+    assert "No hand" in collect.hand_problem(HandFrame(image, (), 0, hand_count=0), "left")
+    assert "Detected your right hand" in collect.hand_problem(replace(left, hand="right"), "left")
+    outside = replace(left, image_points=((1.2, 0.5),) + image_points[1:])
+    assert "inside the frame" in collect.hand_problem(outside, "left")
+    assert collect.crop_hand(outside, "left") is None
+
+
+def test_space_without_a_valid_hand_shows_a_notice_and_waits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = tmp_path / "model.task"
+    model.touch()
+    image = np.zeros((240, 320, 3), dtype=np.uint8)
+    frames = [HandFrame(image, (), timestamp, hand_count=0) for timestamp in range(0, 400, 100)]
+    statuses = []
+
+    @contextmanager
+    def fake_camera(*_, **__):
+        yield iter(frames)
+
+    keys = iter((ord(" "), -1, -1, ord("q")))
+    original_hud = collect.draw_hud
+
+    def record_hud(preview, title, detail, status, *rest):
+        statuses.append(status)
+        return original_hud(preview, title, detail, status, *rest)
+
+    monkeypatch.setattr(collect, "open_hand_camera", fake_camera)
+    monkeypatch.setattr(collect, "show_frame", lambda *_: next(keys))
+    monkeypatch.setattr(collect, "draw_hud", record_hud)
+    dataset = tmp_path / "dataset"
+    main(["data", "collect", "--model", str(model), "--dataset", str(dataset), "--hand", "left"])
+    assert statuses[0].startswith("No hand detected")
+    assert statuses[1].startswith("Can't start: No hand detected")
+    assert dataset.is_dir() and not any(dataset.iterdir())
+
+
+@pytest.mark.parametrize("hand", ["left", "right"])
+def test_every_pose_guide_draws_a_mirrored_silhouette(hand: str) -> None:
+    image = np.zeros((360, 480, 3), dtype=np.uint8)
+    for take_index, label in enumerate(POSES):
+        guide = draw_guide(image, hand, label, take_index)
+        assert guide.shape == image.shape
+        assert guide.any()
+        assert not image.any()
+    left = draw_guide(image, "left", "count_5", 0).any(axis=2)
+    right = draw_guide(image, "right", "count_5", 0).any(axis=2)
+    assert (left & right[:, ::-1]).sum() / left.sum() > 0.95
+    thumb_side = left[:, : image.shape[1] // 2].sum() - left[:, image.shape[1] // 2 :].sum()
+    assert thumb_side < 0  # A left palm shows its thumb on the right in a mirrored preview.
+
+
+def test_camera_detects_handedness_before_mirroring_the_preview() -> None:
+    raw = np.zeros((4, 8, 3), dtype=np.uint8)
+    raw[:, :2] = 255
+    seen = []
+
+    class FakeCamera:
+        def read(self):
+            return True, raw
+
+    class FakeLandmarker:
+        def detect_for_video(self, image, timestamp):
+            seen.append(image.numpy_view().copy())
+            point = SimpleNamespace(x=0.1, y=0.2, z=0.0)
+            return SimpleNamespace(
+                hand_landmarks=[[point] * 21],
+                hand_world_landmarks=[[point] * 21],
+                handedness=[[SimpleNamespace(category_name="Left")]],
+            )
+
+    frame = next(camera._frames(FakeCamera(), FakeLandmarker(), annotate=False))
+    assert seen[0][:, :2].all() and not seen[0][:, 2:].any()
+    assert frame.image[:, -2:].all() and not frame.image[:, :-2].any()
+    assert frame.hand == "left"
+    assert frame.image_points[0] == pytest.approx((0.9, 0.2))
