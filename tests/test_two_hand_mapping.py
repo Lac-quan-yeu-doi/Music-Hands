@@ -15,6 +15,7 @@ from music_hands.core.chords import (
     DEFAULT_RIGHT_VARIATIONS,
     DEFAULT_TWO_HAND_MAPPING,
     NO_CHORD,
+    VALID_POSES,
     Chord,
     load_two_hand_mapping,
     note_to_semitone,
@@ -22,6 +23,7 @@ from music_hands.core.chords import (
     spell_notes,
     validate_two_hand_mapping_data,
 )
+from music_hands.tasks.data.guide import POSES as GUIDE_POSES
 
 
 def _valid_mapping_dict() -> dict[str, object]:
@@ -321,3 +323,58 @@ def test_cli_rejects_outside_workspace_paths(
             == 1
         )
         assert "escapes workspace" in capsys.readouterr().err
+
+
+def test_utf8_bom_configs_schema_hardening_and_guide_pose_alignment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(workspace, "WORKSPACE_ROOT", tmp_path)
+
+    # PowerShell 5.1 UTF-8 BOM JSON and TOML files must load cleanly.
+    bom_json = tmp_path / "bom_mapping.json"
+    bom_json.write_bytes(b"\xef\xbb\xbf" + json.dumps(_valid_mapping_dict()).encode("utf-8"))
+    assert load_two_hand_mapping(bom_json).version == "1"
+
+    bom_toml = tmp_path / "bom_mapping.toml"
+    toml_lines = ["version = 2", "", "[left_families]"]
+    for pose, root in DEFAULT_LEFT_FAMILIES.items():
+        toml_lines.append(f'{pose} = "{root}"')
+    for pose, var in DEFAULT_RIGHT_VARIATIONS.items():
+        toml_lines.append(f"[right_variations.{pose}]")
+        toml_lines.append(f'suffix = "{var.suffix}"')
+        toml_lines.append(f'label = "{var.label}"')
+        toml_lines.append(f"offsets = [{', '.join(str(o) for o in var.offsets)}]")
+    bom_toml.write_bytes(b"\xef\xbb\xbf" + "\n".join(toml_lines).encode("utf-8"))
+    assert load_two_hand_mapping(bom_toml).version == "2"
+
+    # Reject duplicate offsets, whitespace in suffix, and non-string/int/blank versions.
+    dup_offsets = _valid_mapping_dict()
+    assert isinstance(dup_offsets["right_variations"], dict)
+    dup_offsets["right_variations"]["count_1"]["offsets"] = [0, 3, 3]
+    with pytest.raises(ValueError, match="must not contain duplicates"):
+        validate_two_hand_mapping_data(dup_offsets)
+
+    ws_suffix = _valid_mapping_dict()
+    assert isinstance(ws_suffix["right_variations"], dict)
+    ws_suffix["right_variations"]["count_1"]["suffix"] = " m7 "
+    with pytest.raises(ValueError, match="without whitespace"):
+        validate_two_hand_mapping_data(ws_suffix)
+
+    for bad_ver in (None, True, "", "   ", [1], 0):
+        bad_v = _valid_mapping_dict()
+        bad_v["version"] = bad_ver
+        with pytest.raises(ValueError, match="version"):
+            validate_two_hand_mapping_data(bad_v)
+
+    # Reject combining --all with --left or --right in msh test mapping.
+    assert msh_main(["test", "mapping", "--all", "--left", "count_1"]) == 2
+    assert "cannot combine --all" in capsys.readouterr().err
+
+    # Ensure guided collection POSES and DEFAULT_TWO_HAND_MAPPING stay aligned.
+    assert tuple(GUIDE_POSES) == VALID_POSES
+    spoken_to_note = {"B-flat": "Bb", "F-sharp": "F#"}
+    for pose in ACTIVE_POSES:
+        _, guide_left, guide_right = GUIDE_POSES[pose]
+        expected_root = spoken_to_note.get(guide_left, guide_left)
+        assert note_to_semitone(expected_root) == note_to_semitone(DEFAULT_LEFT_FAMILIES[pose])
+        assert guide_right == DEFAULT_RIGHT_VARIATIONS[pose].label
