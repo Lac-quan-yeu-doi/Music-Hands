@@ -255,8 +255,10 @@ def validate_two_hand_mapping_data(data: object) -> TwoHandMapping:
             raise ValueError(f"right_variations[{pose!r}] must define 'suffix' and 'offsets'")
 
         suffix = entry["suffix"]
-        if not isinstance(suffix, str):
-            raise ValueError(f"right_variations[{pose!r}].suffix must be a string")
+        if not isinstance(suffix, str) or any(ch.isspace() for ch in suffix):
+            raise ValueError(
+                f"right_variations[{pose!r}].suffix must be a string without whitespace"
+            )
 
         label = entry.get("label", suffix or "Major")
         if not isinstance(label, str) or not label.strip():
@@ -276,6 +278,8 @@ def validate_two_hand_mapping_data(data: object) -> TwoHandMapping:
                     f"right_variations[{pose!r}].offsets values must be between 0 and 24"
                 )
             offsets.append(offset)
+        if len(set(offsets)) != len(offsets):
+            raise ValueError(f"right_variations[{pose!r}].offsets must not contain duplicates")
 
         right_variations[pose] = ChordVariation(
             suffix=suffix,
@@ -287,7 +291,14 @@ def validate_two_hand_mapping_data(data: object) -> TwoHandMapping:
     if neutral != NO_CHORD:
         raise ValueError(f"neutral pose must be {NO_CHORD!r}, got {neutral!r}")
 
-    version = str(data.get("version", "1"))
+    raw_version = data.get("version", "1")
+    if isinstance(raw_version, bool) or not isinstance(raw_version, (str, int)):
+        raise ValueError("version must be a non-empty string or integer")
+    if isinstance(raw_version, int) and raw_version < 1:
+        raise ValueError("version integer must be positive")
+    version = str(raw_version).strip()
+    if not version:
+        raise ValueError("version must be a non-empty string")
     return TwoHandMapping(
         left_families=left_families,
         right_variations=right_variations,
@@ -306,7 +317,7 @@ def load_two_hand_mapping(path: Path) -> TwoHandMapping:
 
     suffix = resolved_path.suffix.lower()
     try:
-        raw_text = resolved_path.read_text(encoding="utf-8")
+        raw_text = resolved_path.read_text(encoding="utf-8-sig")
         if suffix == ".toml":
             data = tomllib.loads(raw_text)
         elif suffix == ".json":
