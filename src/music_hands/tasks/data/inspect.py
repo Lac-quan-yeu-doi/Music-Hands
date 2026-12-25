@@ -7,13 +7,16 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from music_hands.core.image_samples import SavedTake, list_saved_takes
+from music_hands.camera import normalize_key
+from music_hands.core.image_samples import SavedTake, list_saved_takes, read_image
 from music_hands.core.workspace import ARTIFACTS, workspace_output
 from music_hands.tasks.data.collect import (
     BORDER_COLOR,
+    CARD_BG,
     LIGHT_TEXT,
     MUTED_TEXT,
     PANEL_BG,
+    PROBLEM,
     _fit_thumbnail,
     _text,
 )
@@ -70,26 +73,39 @@ def render_take_gallery(take: SavedTake, index: int, total: int, page: int = 0) 
         f"{take.label}  |  {len(take.images)} images"
     )
     _text(canvas, title, (18, 28), 0.65, 2, LIGHT_TEXT)
-    _text(canvas, f"Folder: {take.path.name}", (18, 52), 0.45, 1, MUTED_TEXT)
+    pose_info = POSES.get(take.label)
+    if pose_info is not None:
+        description, left, right = pose_info
+        meaning = left if take.hand == "left" else right
+        subtitle = f"Folder: {take.path.name}  |  {description} -> {meaning}"
+    else:
+        subtitle = f"Folder: {take.path.name}"
+    _text(canvas, subtitle, (18, 52), 0.45, 1, MUTED_TEXT)
 
     per_page = 12
     total_pages = max(1, (len(take.images) + per_page - 1) // per_page)
     page = max(0, min(page, total_pages - 1))
     subset = take.images[page * per_page : (page + 1) * per_page]
 
-    cols, rows = 4, 3
-    margin_x, top_y, gap = 20, 84, 12
-    cell_w = (GALLERY_W - margin_x * 2 - gap * (cols - 1)) // cols
-    cell_h = (GALLERY_H - top_y - 60 - gap * (rows - 1)) // rows
-    for slot, image_path in enumerate(subset):
-        r, c = divmod(slot, cols)
-        x = margin_x + c * (cell_w + gap)
-        y = top_y + r * (cell_h + gap)
-        img = cv2.imread(str(image_path))
-        if img is not None:
-            canvas[y : y + cell_h, x : x + cell_w] = _fit_thumbnail(img, cell_w, cell_h)
-        cv2.rectangle(canvas, (x, y), (x + cell_w - 1, y + cell_h - 1), BORDER_COLOR, 1)
-        _text(canvas, image_path.stem, (x + 6, y + 18), 0.42, 1, LIGHT_TEXT)
+    if not subset:
+        _text(canvas, "No recorded images in this take.", (18, 120), 0.55, 1, MUTED_TEXT)
+    else:
+        cols, rows = 4, 3
+        margin_x, top_y, gap = 20, 84, 12
+        cell_w = (GALLERY_W - margin_x * 2 - gap * (cols - 1)) // cols
+        cell_h = (GALLERY_H - top_y - 60 - gap * (rows - 1)) // rows
+        for slot, image_path in enumerate(subset):
+            r, c = divmod(slot, cols)
+            x = margin_x + c * (cell_w + gap)
+            y = top_y + r * (cell_h + gap)
+            img = read_image(image_path)
+            if img is not None:
+                canvas[y : y + cell_h, x : x + cell_w] = _fit_thumbnail(img, cell_w, cell_h)
+            else:
+                cv2.rectangle(canvas, (x, y), (x + cell_w - 1, y + cell_h - 1), CARD_BG, -1)
+                _text(canvas, "Missing image", (x + 12, y + cell_h // 2), 0.44, 1, PROBLEM)
+            cv2.rectangle(canvas, (x, y), (x + cell_w - 1, y + cell_h - 1), BORDER_COLOR, 1)
+            _text(canvas, image_path.stem, (x + 6, y + 18), 0.42, 1, LIGHT_TEXT)
 
     controls = f"N: next take   P: prev take   J/K: page {page + 1}/{total_pages}   Q/Esc: quit"
     _text(canvas, controls, (18, GALLERY_H - 18), 0.46, 1, MUTED_TEXT)
@@ -98,6 +114,8 @@ def render_take_gallery(take: SavedTake, index: int, total: int, page: int = 0) 
 
 def run(args: argparse.Namespace) -> None:
     dataset = workspace_output(args.dataset)
+    if dataset.exists() and not dataset.is_dir():
+        raise ValueError(f"Dataset path must be a directory, not a file: {dataset}")
     takes = filter_takes(list_saved_takes(dataset), args.hand, args.pose)
     print(f"Dataset: {dataset}")
     print(summarize_takes(takes))
@@ -106,12 +124,16 @@ def run(args: argparse.Namespace) -> None:
 
     index = 0
     page = 0
+    cached_state: tuple[int, int] | None = None
+    frame: np.ndarray | None = None
     try:
         while True:
             take = takes[index]
-            frame = render_take_gallery(take, index, len(takes), page)
-            cv2.imshow(WINDOW, frame)
-            key = cv2.waitKey(30) & 0xFF
+            if cached_state != (index, page) or frame is None:
+                frame = render_take_gallery(take, index, len(takes), page)
+                cached_state = (index, page)
+                cv2.imshow(WINDOW, frame)
+            key = normalize_key(cv2.waitKey(30) & 0xFF)
             if key in (ord("q"), 27):
                 break
             try:

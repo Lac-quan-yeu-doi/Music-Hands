@@ -40,9 +40,17 @@ def load_mapping(path: Path, labels: Sequence[str]) -> dict[str, Chord]:
         for label, entry in entries.items():
             if label == NO_CHORD or label not in labels:
                 raise ValueError(f"Unknown or reserved gesture: {label}")
-            if isinstance(entry, str) and entry in DEFAULT_MAPPING:
+            if isinstance(entry, str):
+                if entry not in DEFAULT_MAPPING:
+                    presets = ", ".join(DEFAULT_MAPPING)
+                    raise ValueError(
+                        f"Unknown preset chord {entry!r} for {label}; "
+                        f"use one of ({presets}) or a {{'name', 'notes'}} object"
+                    )
                 mapping[label] = DEFAULT_MAPPING[entry]
                 continue
+            if not isinstance(entry, dict):
+                raise ValueError(f"Expected a chord name or {{'name', 'notes'}} object for {label}")
             name, notes = entry["name"], entry["notes"]
             if (
                 not isinstance(name, str)

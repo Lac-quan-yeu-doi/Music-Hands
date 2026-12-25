@@ -1,5 +1,6 @@
 """Render smooth hand-shape guides in a mirrored capture preview."""
 
+from functools import lru_cache
 from math import cos, radians, sin
 
 import cv2
@@ -72,6 +73,8 @@ def _smooth_closed_polygon(points: tuple[Point2, ...], iterations: int = 3) -> l
 
 def guide_shape(label: str) -> tuple[list[tuple[list[Point2], float, bool]], Point2 | None]:
     """Return finger paths as (points, width, drawn over the palm) and any pinch contact."""
+    if label not in POSES:
+        raise ValueError(f"Unknown pose label: {label!r}")
     pinch = label.removeprefix("pinch_") if label.startswith("pinch_") else ""
     extended = int(label[-1]) if label.startswith("count_") else (4 if pinch else 0)
     contact = None
@@ -105,13 +108,23 @@ def guide_shape(label: str) -> tuple[list[tuple[list[Point2], float, bool]], Poi
     return parts, contact
 
 
-def draw_guide(image: np.ndarray, hand: str, label: str, take_index: int) -> np.ndarray:
-    """Draw a smooth, anti-aliased translucent hand silhouette."""
-    height, width = image.shape[:2]
+@lru_cache(maxsize=16)
+def _cached_guide_overlay(
+    height: int,
+    width: int,
+    hand: str,
+    label: str,
+    variant: int,
+) -> tuple[
+    tuple[int, int, int, int] | None,
+    np.ndarray | None,
+    np.ndarray | None,
+    tuple[int, int, int, int] | None,
+]:
+    """Precompute the static ROI blend weights and contact marker for a guide variant."""
     ss = 2
     hi_h, hi_w = height * ss, width * ss
 
-    variant = take_index % 3
     scale = min(hi_w, hi_h) * (0.62, 0.55, 0.67)[variant]
     center = ((0.5, 0.44, 0.56)[variant] * hi_w, hi_h * 0.55)
     angle = radians((0.0, -8.0, 7.0)[variant])
@@ -172,23 +185,58 @@ def draw_guide(image: np.ndarray, hand: str, label: str, take_index: int) -> np.
     border_lo = cv2.resize(outer_border, (width, height), interpolation=cv2.INTER_AREA)
     fold_lo = cv2.resize(fold_edge, (width, height), interpolation=cv2.INTER_AREA)
 
-    fill_alpha = (fill_lo.astype(np.float32) / 255.0)[..., None] * 0.24
-    border_alpha = (border_lo.astype(np.float32) / 255.0)[..., None] * 0.72
-    fold_alpha = (fold_lo.astype(np.float32) / 255.0)[..., None] * 0.28
-
-    preview = image.astype(np.float32)
-    guide_rgb = np.array(GUIDE_COLOR, dtype=np.float32)
-    outline_rgb = np.array(OUTLINE_COLOR, dtype=np.float32)
-    preview = preview * (1.0 - fill_alpha) + guide_rgb * fill_alpha
-    preview = preview * (1.0 - fold_alpha) + outline_rgb * fold_alpha
-    preview = preview * (1.0 - border_alpha) + outline_rgb * border_alpha
-    result = np.clip(preview, 0, 255).astype(np.uint8)
-
+    active = (fill_lo > 0) | (border_lo > 0) | (fold_lo > 0)
+    ys, xs = np.nonzero(active)
+    contact_spec = None
     if contact is not None:
         cx, cy = pixel(contact)
-        cx_lo, cy_lo = cx // ss, cy // ss
         radius = max(7, int(round(scale * 0.032 / ss)))
         ring_thickness = max(2, int(round(scale * 0.005 / ss)))
+        contact_spec = (cx // ss, cy // ss, radius, ring_thickness)
+
+    if ys.size == 0:
+        return None, None, None, contact_spec
+
+    y0, y1 = int(ys.min()), int(ys.max()) + 1
+    x0, x1 = int(xs.min()), int(xs.max()) + 1
+
+    fill_a = (fill_lo[y0:y1, x0:x1].astype(np.float32) / 255.0)[..., None] * 0.24
+    fold_a = (fold_lo[y0:y1, x0:x1].astype(np.float32) / 255.0)[..., None] * 0.28
+    border_a = (border_lo[y0:y1, x0:x1].astype(np.float32) / 255.0)[..., None] * 0.72
+
+    inv_fold = 1.0 - fold_a
+    inv_border = 1.0 - border_a
+    keep = (1.0 - fill_a) * inv_fold * inv_border
+    guide_rgb = np.array(GUIDE_COLOR, dtype=np.float32)
+    outline_rgb = np.array(OUTLINE_COLOR, dtype=np.float32)
+    overlay = guide_rgb * (fill_a * inv_fold * inv_border) + outline_rgb * (
+        fold_a * inv_border + border_a
+    )
+    return (y0, y1, x0, x1), keep, overlay, contact_spec
+
+
+def draw_guide(image: np.ndarray, hand: str, label: str, take_index: int) -> np.ndarray:
+    """Draw a smooth, anti-aliased translucent hand silhouette."""
+    if hand not in {"left", "right"}:
+        raise ValueError(f"Unknown hand: {hand!r}")
+    if label not in POSES:
+        raise ValueError(f"Unknown pose label: {label!r}")
+    height, width = image.shape[:2]
+    if height < 1 or width < 1:
+        return image.copy()
+
+    bounds, keep, overlay, contact_spec = _cached_guide_overlay(
+        height, width, hand, label, take_index % 3
+    )
+    result = image.copy()
+    if bounds is not None and keep is not None and overlay is not None:
+        y0, y1, x0, x1 = bounds
+        roi = result[y0:y1, x0:x1].astype(np.float32)
+        np.clip(roi * keep + overlay, 0, 255, out=roi)
+        result[y0:y1, x0:x1] = roi.astype(np.uint8)
+
+    if contact_spec is not None:
+        cx_lo, cy_lo, radius, ring_thickness = contact_spec
         cv2.circle(result, (cx_lo, cy_lo), radius, CONTACT_COLOR, ring_thickness, cv2.LINE_AA)
         cv2.circle(result, (cx_lo, cy_lo), max(3, radius // 2), CONTACT_COLOR, -1, cv2.LINE_AA)
     return result

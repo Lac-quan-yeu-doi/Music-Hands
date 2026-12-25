@@ -9,16 +9,23 @@ from uuid import uuid4
 import cv2
 import numpy as np
 
-from music_hands.camera import HandFrame, draw_landmarks, open_hand_camera, show_frame
+from music_hands.camera import (
+    HandFrame,
+    draw_landmarks,
+    normalize_key,
+    open_hand_camera,
+    show_frame,
+)
 from music_hands.classifier import extract_features
 from music_hands.core.image_samples import (
     ImageSample,
     SavedTake,
     list_saved_takes,
+    read_image,
     save_image_take,
     saved_takes,
 )
-from music_hands.core.workspace import ARTIFACTS, workspace_output
+from music_hands.core.workspace import ARTIFACTS, WORKSPACE_ROOT, workspace_output
 from music_hands.tasks.data.guide import POSES, draw_guide
 
 WINDOW = "Music Hands - Guided Image Collection"
@@ -95,12 +102,15 @@ def _targets(args: argparse.Namespace) -> list[tuple[str, str, int]]:
 
 
 def _fit_thumbnail(image: np.ndarray, width: int, height: int) -> np.ndarray:
+    if width < 1 or height < 1:
+        return np.zeros((max(0, height), max(0, width), 3), dtype=np.uint8)
     canvas = np.full((height, width, 3), CARD_BG, dtype=np.uint8)
-    if image.size == 0:
+    if image.size == 0 or image.shape[0] < 1 or image.shape[1] < 1:
         return canvas
-    factor = min((width - 4) / image.shape[1], (height - 4) / image.shape[0])
-    tw = max(1, int(image.shape[1] * factor))
-    th = max(1, int(image.shape[0] * factor))
+    pad = 4 if width > 6 and height > 6 else 0
+    factor = min((width - pad) / image.shape[1], (height - pad) / image.shape[0])
+    tw = min(width, max(1, int(image.shape[1] * factor)))
+    th = min(height, max(1, int(image.shape[0] * factor)))
     resized = cv2.resize(image, (tw, th), interpolation=cv2.INTER_AREA)
     x = (width - tw) // 2
     y = (height - th) // 2
@@ -114,29 +124,39 @@ def review_preview(frame: np.ndarray, crops: np.ndarray | Sequence[np.ndarray]) 
     height, width = frame.shape[:2]
     top, bottom = min(76, height // 4), min(60, height // 4)
     preview = np.full_like(frame, PANEL_BG)
-    if not items:
+    if not items or height < 4 or width < 4:
         return preview
 
     sample_indices = np.linspace(0, len(items) - 1, min(6, len(items)), dtype=int)
     selected = [(int(idx) + 1, items[int(idx)]) for idx in sample_indices]
     cols = 1 if len(selected) == 1 else (2 if len(selected) <= 4 else 3)
     rows = (len(selected) + cols - 1) // cols
-    area_h = max(40, height - top - bottom - 24)
-    area_w = max(40, width - 32)
-    gap = 10
-    cell_w = max(24, (area_w - gap * (cols - 1)) // cols)
-    cell_h = max(24, (area_h - gap * (rows - 1)) // rows)
-    start_x = (width - (cell_w * cols + gap * (cols - 1))) // 2
-    start_y = top + (height - top - bottom - (cell_h * rows + gap * (rows - 1))) // 2
+    avail_h = max(1, height - top - bottom)
+    pad_y = 24 if avail_h > 64 else 2
+    pad_x = 32 if width > 96 else 2
+    area_h = max(1, avail_h - pad_y)
+    area_w = max(1, width - pad_x)
+    gap = 10 if min(area_w, area_h) >= 80 else (2 if min(area_w, area_h) >= 16 else 0)
+    cell_w = max(1, (area_w - gap * (cols - 1)) // cols)
+    cell_h = max(1, (area_h - gap * (rows - 1)) // rows)
+    grid_w = cell_w * cols + gap * (cols - 1)
+    grid_h = cell_h * rows + gap * (rows - 1)
+    start_x = max(0, (width - grid_w) // 2)
+    start_y = max(0, top + (avail_h - grid_h) // 2)
 
     for slot, (frame_num, crop) in enumerate(selected):
         r, c = divmod(slot, cols)
         x = start_x + c * (cell_w + gap)
         y = start_y + r * (cell_h + gap)
-        thumb = _fit_thumbnail(crop, cell_w, cell_h)
-        preview[y : y + cell_h, x : x + cell_w] = thumb
-        cv2.rectangle(preview, (x, y), (x + cell_w - 1, y + cell_h - 1), BORDER_COLOR, 1)
-        _text(preview, f"#{frame_num}", (x + 6, y + 18), 0.45, 1, LIGHT_TEXT)
+        actual_w = min(cell_w, width - x)
+        actual_h = min(cell_h, height - y)
+        if actual_w < 1 or actual_h < 1:
+            continue
+        thumb = _fit_thumbnail(crop, actual_w, actual_h)
+        preview[y : y + actual_h, x : x + actual_w] = thumb
+        cv2.rectangle(preview, (x, y), (x + actual_w - 1, y + actual_h - 1), BORDER_COLOR, 1)
+        if actual_w >= 28 and actual_h >= 20:
+            _text(preview, f"#{frame_num}", (x + 6, y + 18), 0.45, 1, LIGHT_TEXT)
     return preview
 
 
@@ -203,7 +223,7 @@ def _load_saved_thumbnails(
         if not take.images:
             continue
         mid = take.images[len(take.images) // 2]
-        img = cv2.imread(str(mid))
+        img = read_image(mid)
         if img is not None:
             thumbs.append((f"T{len(matching) - idx + 1}", img))
     return thumbs
@@ -218,19 +238,35 @@ def draw_sidebar(
     saved_thumbs: Sequence[tuple[str, np.ndarray]],
     saved_count: int,
     mirrored: bool,
+    overall_done: int | None = None,
+    overall_total: int | None = None,
 ) -> np.ndarray:
     """Render a side panel showing target details and recorded image thumbnails."""
     panel_w = 248
     panel = np.full((height, panel_w, 3), PANEL_BG, dtype=np.uint8)
     cv2.line(panel, (0, 0), (0, height), BORDER_COLOR, 1)
 
-    _text(panel, "TARGET", (16, 28), 0.44, 1, MUTED_TEXT)
-    _text(panel, f"{hand.upper()}  |  {pose}", (16, 52), 0.56, 2, LIGHT_TEXT)
-    _text(panel, f"Meaning: {meaning}", (16, 74), 0.44, 1, (140, 215, 195))
+    _text(panel, "TARGET", (16, 26), 0.44, 1, MUTED_TEXT)
+    _text(panel, f"{hand.upper()}  |  {pose}", (16, 48), 0.56, 2, LIGHT_TEXT)
+    _text(panel, f"Meaning: {meaning}", (16, 68), 0.44, 1, (140, 215, 195))
     mirror_label = "Mirror: ON (M)" if mirrored else "Mirror: OFF (M)"
-    _text(panel, mirror_label, (16, 94), 0.40, 1, MUTED_TEXT)
-
-    y_cursor = 114
+    _text(panel, mirror_label, (16, 88), 0.40, 1, MUTED_TEXT)
+    y_cursor = 110
+    if overall_done is not None and overall_total:
+        _text(
+            panel,
+            f"Overall: {overall_done}/{overall_total} takes",
+            (16, 108),
+            0.40,
+            1,
+            MUTED_TEXT,
+        )
+        bar_w = panel_w - 32
+        filled = int(bar_w * min(max(overall_done / overall_total, 0.0), 1.0))
+        cv2.rectangle(panel, (16, 114), (16 + bar_w, 120), CARD_BG, -1)
+        if filled > 0:
+            cv2.rectangle(panel, (16, 114), (16 + filled, 120), READY, -1)
+        y_cursor = 138
     _text(
         panel,
         f"CAPTURED NOW ({len(captured_crops)})",
@@ -289,9 +325,11 @@ def draw_sidebar(
 def _flip_frame(frame: HandFrame) -> HandFrame:
     swapped = {"left": "right", "right": "left"}.get(frame.hand or "", frame.hand)
     flipped_pts = tuple((1 - x, y) for x, y in frame.image_points)
+    flipped_world = tuple((-x, y, z) for x, y, z in frame.points)
     return replace(
         frame,
         image=cv2.flip(frame.image, 1),
+        points=flipped_world,
         image_points=flipped_pts,
         hand=swapped,
     )
@@ -301,11 +339,20 @@ def run(args: argparse.Namespace) -> None:
     if args.takes < 1 or args.samples < 1:
         raise ValueError("--takes and --samples must be positive")
     args.dataset = workspace_output(args.dataset)
+    if args.dataset.exists() and not args.dataset.is_dir():
+        raise ValueError(f"Dataset path must be a directory, not a file: {args.dataset}")
+    hands = ("left", "right") if args.hand == "both" else (args.hand,)
+    poses = (args.pose,) if args.pose else tuple(POSES)
+    overall_total = len(hands) * len(poses) * args.takes
     targets = iter(_targets(args))
     target = next(targets, None)
     if target is None:
         print(f"All requested takes already saved in {args.dataset}")
         return
+    if not args.model.is_file() and not args.model.is_absolute():
+        candidate = WORKSPACE_ROOT / args.model
+        if candidate.is_file():
+            args.model = candidate
     if not args.model.is_file():
         raise ValueError(f"Hand landmarker model not found: {args.model}")
     args.dataset.mkdir(parents=True, exist_ok=True)
@@ -315,15 +362,17 @@ def run(args: argparse.Namespace) -> None:
     samples: list[ImageSample] = []
     captured_crops: list[np.ndarray] = []
     next_sample: int | None = None
-    notice: tuple[str, int] | None = None
+    notice: tuple[str, tuple[int, int, int], int] | None = None
     flip_live = False
+    mirror_cli = bool(getattr(args, "mirror_input", False))
     all_saved = list_saved_takes(args.dataset)
     cached_key: tuple[str, str] | None = None
     saved_thumbs: list[tuple[str, np.ndarray]] = []
     saved_count = 0
+    overall_done = 0
 
     camera_kwargs: dict[str, bool] = {"annotate": False, "reject_multiple": True}
-    if getattr(args, "mirror_input", False):
+    if mirror_cli:
         camera_kwargs["mirror_input"] = True
 
     with open_hand_camera(args.camera, args.model, **camera_kwargs) as frames:
@@ -333,6 +382,12 @@ def run(args: argparse.Namespace) -> None:
             if cached_key != (hand, pose):
                 saved_thumbs = _load_saved_thumbnails(all_saved, hand, pose)
                 saved_count = sum(1 for t in all_saved if t.hand == hand and t.label == pose)
+                per_target: dict[tuple[str, str], int] = {}
+                for t in all_saved:
+                    if t.hand in hands and t.label in poses:
+                        key_pair = (t.hand, t.label)
+                        per_target[key_pair] = min(args.takes, per_target.get(key_pair, 0) + 1)
+                overall_done = sum(per_target.values())
                 cached_key = (hand, pose)
 
             problem = hand_problem(frame, hand)
@@ -347,6 +402,8 @@ def run(args: argparse.Namespace) -> None:
                     captured_crops.append(crop.copy())
                     next_sample = frame.timestamp + 100
                 review = len(samples) == args.samples
+                if review:
+                    next_sample = None
 
             description, left, right = POSES[pose]
             preview = draw_guide(frame.image, hand, pose, take_index)
@@ -361,16 +418,19 @@ def run(args: argparse.Namespace) -> None:
                 preview = review_preview(frame.image, captured_crops)
             elif next_sample is not None:
                 remaining = next_sample - frame.timestamp
-                if not samples and remaining > 100:
-                    status, tone = f"Hold the pose... {remaining / 1000:.1f}s", WAITING
+                if not samples and remaining > 0:
+                    if problem is None:
+                        status, tone = f"Hold the pose... {remaining / 1000:.1f}s", WAITING
+                    else:
+                        status, tone = f"Countdown ({remaining / 1000:.1f}s): {problem}", PROBLEM
                 elif problem is None:
                     status, tone = f"Recording {len(samples)}/{args.samples}", RECORDING
                 else:
-                    status = f"Paused: {problem}"
+                    status, tone = f"Paused: {problem}", PROBLEM
                 progress = len(samples) / args.samples
                 controls = "R: cancel   Q: quit"
-            elif notice is not None and frame.timestamp < notice[1]:
-                status, tone = notice[0], PROBLEM
+            elif notice is not None and frame.timestamp < notice[2]:
+                status, tone = notice[0], notice[1]
 
             meaning = left if hand == "left" else right
             preview = draw_hud(
@@ -390,26 +450,32 @@ def run(args: argparse.Namespace) -> None:
                 captured_crops,
                 saved_thumbs,
                 saved_count,
-                flip_live or getattr(args, "mirror_input", False),
+                flip_live != mirror_cli,
+                overall_done,
+                overall_total,
             )
             combined = np.hstack((preview, sidebar))
-            key = show_frame(WINDOW, combined, ())
+            key = normalize_key(show_frame(WINDOW, combined, ()))
             if key in (None, ord("q"), 27):
                 if samples:
                     print("Quit before saving; the unfinished take was discarded.")
                 return
             if key == ord("m") and next_sample is None and not review:
                 flip_live = not flip_live
-            elif key == ord("r"):
+            elif key == ord("r") and (next_sample is not None or review):
                 samples.clear()
                 captured_crops.clear()
                 next_sample = None
-            elif (review and key in (10, 13)) or (next_sample is None and key == ord("n")):
-                if review:
-                    path = save_image_take(args.dataset, session, hand, pose, samples)
-                    print(f"Saved {len(samples)} images: {path}", flush=True)
-                    all_saved = list_saved_takes(args.dataset)
-                    cached_key = None
+            elif review and key in (10, 13):
+                path = save_image_take(args.dataset, session, hand, pose, samples)
+                print(f"Saved {len(samples)} images: {path}", flush=True)
+                all_saved = list_saved_takes(args.dataset)
+                cached_key = None
+                notice = (
+                    f"Saved {hand} {pose} ({take_index + 1}/{args.takes})",
+                    READY,
+                    frame.timestamp + NOTICE_MS,
+                )
                 target = next(targets, None)
                 if target is None:
                     print("Collection session complete.")
@@ -417,9 +483,21 @@ def run(args: argparse.Namespace) -> None:
                 samples.clear()
                 captured_crops.clear()
                 next_sample = None
-            elif next_sample is None and key == ord(" "):
+            elif not review and next_sample is None and key == ord("n"):
+                nxt = next(targets, None)
+                while nxt is not None and (nxt[0], nxt[1]) == (hand, pose):
+                    nxt = next(targets, None)
+                target = nxt
+                if target is None:
+                    print("Collection session complete.")
+                    return
+                notice = (f"Skipped {hand} {pose}", WAITING, frame.timestamp + NOTICE_MS)
+                samples.clear()
+                captured_crops.clear()
+                next_sample = None
+            elif not review and next_sample is None and key == ord(" "):
                 if crop is not None:
                     next_sample = frame.timestamp + 1000
                     notice = None
                 else:
-                    notice = (f"Can't start: {problem}", frame.timestamp + NOTICE_MS)
+                    notice = (f"Can't start: {problem}", PROBLEM, frame.timestamp + NOTICE_MS)

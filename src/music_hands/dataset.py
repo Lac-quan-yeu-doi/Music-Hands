@@ -54,11 +54,20 @@ def load_samples(path: Path, labels: Sequence[str] = LABELS) -> list[Sample]:
                 continue
             try:
                 row = json.loads(line)
+                if not isinstance(row, dict):
+                    raise ValueError("Expected JSON object")
                 label, take = row["label"], row["take"]
-                points = tuple(tuple(float(value) for value in point) for point in row["landmarks"])
+                if label not in labels:
+                    raise ValueError(f"Unexpected gesture label {label!r}")
+                raw_landmarks = row["landmarks"]
+                if not isinstance(raw_landmarks, list):
+                    raise ValueError("Expected landmarks list")
+                points = tuple(
+                    tuple(float(value) for value in point) if isinstance(point, list) else ()
+                    for point in raw_landmarks
+                )
                 if (
-                    label not in labels
-                    or not isinstance(take, str)
+                    not isinstance(take, str)
                     or not take
                     or any(len(point) != 3 for point in points)
                     or extract_features(points) is None
@@ -66,7 +75,9 @@ def load_samples(path: Path, labels: Sequence[str] = LABELS) -> list[Sample]:
                     raise ValueError("Invalid sample")
                 samples.append(Sample(label, take, points))
             except (KeyError, TypeError, ValueError) as error:
-                raise ValueError(f"Invalid dataset record at {path}:{line_number}") from error
+                raise ValueError(
+                    f"Invalid dataset record at {path}:{line_number}: {error}"
+                ) from error
     return samples
 
 

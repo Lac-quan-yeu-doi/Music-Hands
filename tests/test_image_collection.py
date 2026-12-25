@@ -220,3 +220,151 @@ def test_mirror_input_and_gallery_render_recorded_images(
     out = capsys.readouterr().out
     assert "count_1" in out
     assert "Total: 1 takes, 3 images" in out
+
+
+def test_camera_mirror_input_aligns_landmarks_and_crop_with_hand() -> None:
+    # Pre-mirrored raw frame has the hand on the left (x in 0..0.25).
+    raw = np.zeros((160, 320, 3), dtype=np.uint8)
+    raw[:, :80] = (30, 140, 220)
+    seen = []
+
+    class FakeCamera:
+        def read(self):
+            return True, raw
+
+    class FakeLandmarker:
+        def detect_for_video(self, image, timestamp):
+            view = image.numpy_view().copy()
+            seen.append(view)
+            # In unmirrored view, the flipped hand sits on the right (x ~ 0.85).
+            pts = [
+                SimpleNamespace(x=0.80 + (i % 4) * 0.03, y=0.30 + (i % 5) * 0.08, z=0.0)
+                for i in range(21)
+            ]
+            world = [SimpleNamespace(x=i / 20, y=(i % 5) / 8, z=0.0) for i in range(21)]
+            return SimpleNamespace(
+                hand_landmarks=[pts],
+                hand_world_landmarks=[world],
+                handedness=[[SimpleNamespace(category_name="Left")]],
+            )
+
+    frame = next(camera._frames(FakeCamera(), FakeLandmarker(), annotate=False, mirror_input=True))
+    # MediaPipe received unmirrored frame (bright region on right), preview kept raw (left).
+    assert seen[0][:, -80:].any() and not seen[0][:, :80].any()
+    assert frame.image[:, :80].any() and not frame.image[:, -80:].any()
+    assert frame.hand == "left"
+    assert all(0.05 <= x <= 0.25 for x, _ in frame.image_points)
+    crop = collect.crop_hand(frame, "left")
+    assert crop is not None and np.all(crop == (30, 140, 220))
+
+
+def test_live_mirror_xor_world_flip_skip_pose_and_uppercase_keys(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = tmp_path / "model.task"
+    model.touch()
+    dataset = tmp_path / "dataset"
+    image = np.full((240, 320, 3), (40, 70, 120), dtype=np.uint8)
+    points = tuple((0.1 + i / 20, (i % 5) / 8, 0.0) for i in range(21))
+    image_points = tuple((0.25 + i / 40, 0.3 + (i % 5) / 10) for i in range(21))
+
+    flipped = collect._flip_frame(HandFrame(image, points, 0, image_points, "right"))
+    assert flipped.hand == "left"
+    assert flipped.points[0] == pytest.approx((-points[0][0], points[0][1], points[0][2]))
+
+    frames = [HandFrame(image, points, t * 100, image_points, "left") for t in range(6)]
+    mirror_flags: list[bool] = []
+    seen_titles: list[str] = []
+
+    @contextmanager
+    def fake_camera(*_, **__):
+        yield iter(frames)
+
+    # Start with --mirror-input (ON), press 'M' (toggles OFF), press 'N' (skips all takes of
+    # count_1 straight to count_2), then press uppercase 'Q' to quit.
+    keys = iter((ord("M"), ord("N"), ord("Q")))
+    orig_sidebar = collect.draw_sidebar
+    orig_hud = collect.draw_hud
+
+    def spy_sidebar(height, hand, pose, meaning, crops, thumbs, count, mirrored, *extra):
+        mirror_flags.append(mirrored)
+        return orig_sidebar(height, hand, pose, meaning, crops, thumbs, count, mirrored, *extra)
+
+    def spy_hud(preview, title, *rest):
+        seen_titles.append(title)
+        return orig_hud(preview, title, *rest)
+
+    monkeypatch.setattr(collect, "open_hand_camera", fake_camera)
+    monkeypatch.setattr(collect, "show_frame", lambda *_: next(keys))
+    monkeypatch.setattr(collect, "draw_sidebar", spy_sidebar)
+    monkeypatch.setattr(collect, "draw_hud", spy_hud)
+
+    main(
+        [
+            "data",
+            "collect",
+            "--model",
+            str(model),
+            "--dataset",
+            str(dataset),
+            "--hand",
+            "left",
+            "--takes",
+            "3",
+            "--mirror-input",
+        ]
+    )
+    assert mirror_flags[:2] == [True, False]
+    assert "count_1" in seen_titles[0]
+    assert "count_2" in seen_titles[2]
+
+
+def test_small_frames_unicode_paths_missing_images_and_manifest_validation(
+    tmp_path: Path,
+) -> None:
+    crop = np.full((50, 50, 3), (90, 140, 200), dtype=np.uint8)
+    for shape in ((40, 60, 3), (80, 80, 3), (2, 2, 3)):
+        tiny_frame = np.zeros(shape, dtype=np.uint8)
+        sheet = collect.review_preview(tiny_frame, [crop] * 6)
+        assert sheet.shape == shape
+    assert collect._fit_thumbnail(crop, 2, 2).shape == (2, 2, 3)
+    assert collect._fit_thumbnail(crop, 0, 0).shape == (0, 0, 3)
+
+    unicode_dir = tmp_path / "mẫu_Nguyễn_데이터"
+    ok, png = cv2.imencode(".png", crop)
+    assert ok
+    samples = [ImageSample(png.tobytes(), ((0.1, 0.2, 0.0),) * 21, 0)]
+    take_path = save_image_take(unicode_dir, "sess", "left", "count_2", samples)
+    takes = list_saved_takes(unicode_dir)
+    assert len(takes) == 1
+    thumbs = collect._load_saved_thumbnails(takes, "left", "count_2")
+    assert len(thumbs) == 1 and thumbs[0][1].shape == (50, 50, 3)
+
+    # Delete the PNG to ensure inspect renders a Missing warning without crashing.
+    (take_path / "0001.png").unlink()
+    gallery = inspect.render_take_gallery(takes[0], 0, 1)
+    assert gallery.shape == (inspect.GALLERY_H, inspect.GALLERY_W, 3)
+
+    # Reject path traversal or malformed records in samples.jsonl.
+    bad_dir = tmp_path / "bad_dataset"
+    bad_take = bad_dir / "take-bad"
+    bad_take.mkdir(parents=True)
+    (bad_take / "samples.jsonl").write_text(
+        json.dumps({"hand": "left", "label": "count_1", "image": "../escape.png"}) + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="Invalid take manifest"):
+        list_saved_takes(bad_dir)
+
+    file_target = tmp_path / "not_a_dir.jsonl"
+    file_target.write_text("", encoding="utf-8")
+    with pytest.raises(ValueError, match="directory, not a file"):
+        save_image_take(file_target, "sess", "left", "count_1", samples)
+
+
+def test_guide_validates_inputs() -> None:
+    image = np.zeros((120, 160, 3), dtype=np.uint8)
+    with pytest.raises(ValueError, match="Unknown hand"):
+        draw_guide(image, "both", "count_1", 0)
+    with pytest.raises(ValueError, match="Unknown pose"):
+        draw_guide(image, "left", "unknown_pose", 0)
