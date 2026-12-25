@@ -11,9 +11,14 @@ import pytest
 from music_hands import camera
 from music_hands.camera import HandFrame
 from music_hands.cli import main
-from music_hands.core.image_samples import ImageSample, save_image_take, saved_takes
+from music_hands.core.image_samples import (
+    ImageSample,
+    list_saved_takes,
+    save_image_take,
+    saved_takes,
+)
 from music_hands.dataset import load_samples
-from music_hands.tasks.data import collect
+from music_hands.tasks.data import collect, inspect
 from music_hands.tasks.data.guide import POSES, draw_guide
 
 
@@ -174,3 +179,44 @@ def test_camera_detects_handedness_before_mirroring_the_preview() -> None:
     assert frame.image[:, -2:].all() and not frame.image[:, :-2].any()
     assert frame.hand == "left"
     assert frame.image_points[0] == pytest.approx((0.9, 0.2))
+
+
+def test_hand_problem_allows_minor_edge_jitter_and_rejects_out_of_frame() -> None:
+    image = np.zeros((240, 320, 3), dtype=np.uint8)
+    points = tuple((i / 20, (i % 5) / 8, 0.0) for i in range(21))
+    image_points = tuple((0.25 + i / 40, 0.3 + (i % 5) / 10) for i in range(21))
+    slightly_low = replace(
+        HandFrame(image, points, 0, image_points, "left"),
+        image_points=((0.5, 1.02),) + image_points[1:],
+    )
+    assert collect.hand_problem(slightly_low, "left") is None
+    assert collect.crop_hand(slightly_low, "left") is not None
+
+
+def test_mirror_input_and_gallery_render_recorded_images(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    crop = np.full((60, 60, 3), (40, 120, 200), dtype=np.uint8)
+    ok, png = cv2.imencode(".png", crop)
+    assert ok
+    samples = [ImageSample(png.tobytes(), ((0.1, 0.2, 0.0),) * 21, 100 * i) for i in range(3)]
+    save_image_take(tmp_path, "sess", "left", "count_1", samples)
+    takes = list_saved_takes(tmp_path)
+    assert len(takes) == 1
+
+    frame = np.zeros((240, 320, 3), dtype=np.uint8)
+    sheet = collect.review_preview(frame, [crop, crop, crop])
+    assert sheet.shape == frame.shape
+    assert sheet.any()
+
+    sidebar = collect.draw_sidebar(240, "left", "count_1", "C", [crop], [("T1", crop)], 1, False)
+    assert sidebar.shape[0] == 240
+    assert sidebar.any()
+
+    gallery = inspect.render_take_gallery(takes[0], 0, 1)
+    assert gallery.shape == (inspect.GALLERY_H, inspect.GALLERY_W, 3)
+
+    main(["data", "inspect", "--dataset", str(tmp_path), "--summary"])
+    out = capsys.readouterr().out
+    assert "count_1" in out
+    assert "Total: 1 takes, 3 images" in out

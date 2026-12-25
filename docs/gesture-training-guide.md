@@ -30,10 +30,18 @@ uv run msh data collect --hand left --pose count_2 --takes 1 --samples 3
 2. Press Space when ready. The collector counts down for one second and samples
    valid frames at least 100 ms apart. It pauses when the requested hand is
    absent, cropped, too small or accompanied by another detected hand. Space
-   shows the reason it cannot start when the hand is not ready.
-3. Inspect the last crop. Press Enter to save the take or R to retry.
+   shows the reason it cannot start when the hand is not ready. Press `M`
+   before capture (or pass `--mirror-input`) if your webcam already mirrors
+   its raw video feed and left/right detection appears swapped.
+3. Inspect the recorded frames in the live side panel and the multi-frame
+   review contact sheet. Press Enter to save the take or R to retry.
 4. Use N before capture to skip a target for this session. Q or Esc quits
    without saving an unfinished or unconfirmed take.
+5. Browse all saved takes and recorded hand images at any time with:
+
+```powershell
+uv run msh data inspect
+```
 
 By default, the collector saves to `artifacts/datasets/chord-poses/` and
 prints the resolved directory at startup. Takes appear there only after you

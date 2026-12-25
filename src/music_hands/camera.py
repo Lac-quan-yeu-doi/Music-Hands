@@ -33,7 +33,10 @@ class HandFrame:
 
 
 def _frames(
-    camera: cv2.VideoCapture, landmarker: mp.tasks.vision.HandLandmarker, annotate: bool
+    camera: cv2.VideoCapture,
+    landmarker: mp.tasks.vision.HandLandmarker,
+    annotate: bool,
+    mirror_input: bool = False,
 ) -> Iterator[HandFrame]:
     previous_timestamp = -1
     while True:
@@ -42,8 +45,9 @@ def _frames(
             raise RuntimeError("Unable to read a camera frame.")
         # MediaPipe reports anatomical handedness for unmirrored images, so detect
         # before mirroring the preview and mirror the image coordinates afterwards.
-        rgb = cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
-        frame = cv2.flip(raw, 1)
+        unmirrored = cv2.flip(raw, 1) if mirror_input else raw
+        rgb = cv2.cvtColor(unmirrored, cv2.COLOR_BGR2RGB)
+        frame = raw.copy() if mirror_input else cv2.flip(raw, 1)
         image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
         timestamp = max(previous_timestamp + 1, time.monotonic_ns() // 1_000_000)
         previous_timestamp = timestamp
@@ -53,7 +57,11 @@ def _frames(
             yield HandFrame(frame, (), timestamp, hand_count=hand_count)
             continue
         points = tuple((p.x, p.y, p.z) for p in result.hand_world_landmarks[0])
-        image_points = tuple((1 - p.x, p.y) for p in result.hand_landmarks[0])
+        image_points = (
+            tuple((p.x, p.y) for p in result.hand_landmarks[0])
+            if mirror_input
+            else tuple((1 - p.x, p.y) for p in result.hand_landmarks[0])
+        )
         hand = None
         if result.handedness and result.handedness[0]:
             name = result.handedness[0][0].category_name
@@ -84,18 +92,22 @@ def open_hand_camera(
     *,
     annotate: bool = True,
     reject_multiple: bool = False,
+    mirror_input: bool = False,
 ) -> Iterator[Iterator[HandFrame]]:
     options = mp.tasks.vision.HandLandmarkerOptions(
         base_options=mp.tasks.BaseOptions(model_asset_path=str(model)),
         running_mode=mp.tasks.vision.RunningMode.VIDEO,
         num_hands=2 if reject_multiple else 1,
+        min_hand_detection_confidence=0.4,
+        min_hand_presence_confidence=0.4,
+        min_tracking_confidence=0.4,
     )
     camera = cv2.VideoCapture(camera_index)
     try:
         if not camera.isOpened():
             raise RuntimeError(f"Unable to open camera {camera_index}.")
         with mp.tasks.vision.HandLandmarker.create_from_options(options) as landmarker:
-            yield _frames(camera, landmarker, annotate)
+            yield _frames(camera, landmarker, annotate, mirror_input=mirror_input)
     finally:
         camera.release()
         cv2.destroyAllWindows()

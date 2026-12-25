@@ -3,7 +3,7 @@
 import argparse
 from collections.abc import Sequence
 
-from music_hands.tasks.data import collect
+from music_hands.tasks.data import collect, inspect
 
 
 def main(argv: Sequence[str] | None = None) -> None:
@@ -13,6 +13,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     commands = data.add_subparsers(dest="command", required=True)
     capture = commands.add_parser("collect", help="Capture labeled hand images and landmarks")
     collect.configure(capture)
+    viewer = commands.add_parser("inspect", help="Browse and summarize recorded dataset images")
+    inspect.configure(viewer)
     args = parser.parse_args(argv)
     try:
         args.run(args)

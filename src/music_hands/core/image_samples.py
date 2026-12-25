@@ -19,12 +19,46 @@ class ImageSample:
     timestamp_ms: int
 
 
+@dataclass(frozen=True)
+class SavedTake:
+    path: Path
+    take: str
+    hand: str
+    label: str
+    images: tuple[Path, ...]
+
+
+def list_saved_takes(dataset: Path) -> list[SavedTake]:
+    """Return saved image takes from a dataset directory."""
+    if not dataset.is_dir():
+        return []
+    takes: list[SavedTake] = []
+    for manifest in sorted(dataset.glob("take-*/samples.jsonl")):
+        rows = [
+            json.loads(line)
+            for line in manifest.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        if not rows:
+            continue
+        first = rows[0]
+        images = tuple(manifest.parent / row["image"] for row in rows if "image" in row)
+        takes.append(
+            SavedTake(
+                path=manifest.parent,
+                take=first.get("take", manifest.parent.name),
+                hand=first["hand"],
+                label=first["label"],
+                images=images,
+            )
+        )
+    return takes
+
+
 def saved_takes(dataset: Path) -> Counter[tuple[str, str]]:
     counts: Counter[tuple[str, str]] = Counter()
-    for manifest in dataset.glob("take-*/samples.jsonl"):
-        with manifest.open(encoding="utf-8") as stream:
-            row = json.loads(stream.readline())
-        counts[row["hand"], row["label"]] += 1
+    for take in list_saved_takes(dataset):
+        counts[take.hand, take.label] += 1
     return counts
 
 
