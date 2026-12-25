@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+import music_hands.core.workspace as workspace
 from music_hands.cli import main as msh_main
 from music_hands.core.chords import (
     ACTIVE_POSES,
@@ -112,7 +113,8 @@ def test_spell_notes_variable_lengths_and_unicode_accidentals() -> None:
         spell_notes("C", ())
 
 
-def test_load_custom_json_mapping(tmp_path: Path) -> None:
+def test_load_custom_json_mapping(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(workspace, "WORKSPACE_ROOT", tmp_path)
     data = _valid_mapping_dict()
     assert isinstance(data["left_families"], dict)
     assert isinstance(data["right_variations"], dict)
@@ -136,7 +138,8 @@ def test_load_custom_json_mapping(tmp_path: Path) -> None:
     assert [note_to_semitone(n) for n in resolved.notes] == [1, 5, 8, 0]
 
 
-def test_load_custom_toml_mapping(tmp_path: Path) -> None:
+def test_load_custom_toml_mapping(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(workspace, "WORKSPACE_ROOT", tmp_path)
     lines = ['version = "2"', "", "[left_families]"]
     for pose, root in DEFAULT_LEFT_FAMILIES.items():
         lines.append(f'{pose} = "{root}"')
@@ -157,7 +160,8 @@ def test_load_custom_toml_mapping(tmp_path: Path) -> None:
     assert mapping.resolve("count_2", "pinch_ring") == Chord("D7", ("D", "F#", "A", "C"))
 
 
-def test_mapping_validation_errors(tmp_path: Path) -> None:
+def test_mapping_validation_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(workspace, "WORKSPACE_ROOT", tmp_path)
     with pytest.raises(ValueError, match="not found"):
         load_two_hand_mapping(tmp_path / "missing.json")
 
@@ -215,7 +219,10 @@ def test_mapping_validation_errors(tmp_path: Path) -> None:
         validate_two_hand_mapping_data(out_of_range)
 
 
-def test_cli_mapping_show_and_validate(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_cli_mapping_show_and_validate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(workspace, "WORKSPACE_ROOT", tmp_path)
     assert msh_main(["mapping", "show"]) == 0
     out = capsys.readouterr().out
     assert "Left-hand families:" in out
@@ -256,3 +263,60 @@ def test_cli_test_mapping(capsys: pytest.CaptureFixture[str]) -> None:
 
     assert msh_main(["test", "mapping"]) == 2
     assert "Error:" in capsys.readouterr().err
+
+
+def test_workspace_containment_helpers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert workspace.ARTIFACTS == workspace.WORKSPACE_ROOT / "artifacts"
+
+    repo = tmp_path / "code"
+    repo.mkdir()
+    monkeypatch.setattr(workspace, "WORKSPACE_ROOT", repo)
+    monkeypatch.chdir(repo)
+
+    inside = workspace.workspace_output(Path("artifacts/out.json"))
+    assert inside == (repo / "artifacts" / "out.json").resolve()
+
+    with pytest.raises(ValueError, match="escapes workspace"):
+        workspace.workspace_output(Path("../outside.json"))
+
+    with pytest.raises(ValueError, match="escapes workspace"):
+        workspace.resolve_workspace_path(Path("../outside.json"))
+
+    with pytest.raises(ValueError, match="escapes workspace"):
+        workspace.resolve_workspace_path(tmp_path / "outside.json")
+
+
+def test_cli_rejects_outside_workspace_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = tmp_path / "code"
+    repo.mkdir()
+    outside = tmp_path / "outside.json"
+    outside.write_text(json.dumps(_valid_mapping_dict()), encoding="utf-8")
+
+    monkeypatch.setattr(workspace, "WORKSPACE_ROOT", repo)
+    monkeypatch.chdir(repo)
+
+    for bad_arg in ("../outside.json", str(outside)):
+        assert msh_main(["mapping", "validate", bad_arg]) == 1
+        assert "escapes workspace" in capsys.readouterr().err
+
+        assert msh_main(["mapping", "show", "--config", bad_arg]) == 1
+        assert "escapes workspace" in capsys.readouterr().err
+
+        assert (
+            msh_main(
+                [
+                    "test",
+                    "mapping",
+                    "--config",
+                    bad_arg,
+                    "--left",
+                    "pinch_ring",
+                    "--right",
+                    "pinch_ring",
+                ]
+            )
+            == 1
+        )
+        assert "escapes workspace" in capsys.readouterr().err

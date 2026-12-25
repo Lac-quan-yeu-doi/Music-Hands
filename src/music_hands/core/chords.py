@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from music_hands.core.workspace import resolve_workspace_path
+
 NO_CHORD = "none"
 
 ACTIVE_POSES: tuple[str, ...] = (
@@ -296,14 +298,15 @@ def validate_two_hand_mapping_data(data: object) -> TwoHandMapping:
 
 def load_two_hand_mapping(path: Path) -> TwoHandMapping:
     """Load and validate a two-hand chord mapping from a JSON or TOML file."""
-    if not path.exists():
+    resolved_path = resolve_workspace_path(path)
+    if not resolved_path.exists():
         raise ValueError(f"Mapping file not found: {path}")
-    if not path.is_file():
+    if not resolved_path.is_file():
         raise ValueError(f"Mapping path is not a file: {path}")
 
-    suffix = path.suffix.lower()
+    suffix = resolved_path.suffix.lower()
     try:
-        raw_text = path.read_text(encoding="utf-8")
+        raw_text = resolved_path.read_text(encoding="utf-8")
         if suffix == ".toml":
             data = tomllib.loads(raw_text)
         elif suffix == ".json":
