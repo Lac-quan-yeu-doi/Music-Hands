@@ -16,6 +16,7 @@ dependencies = [
 ]
 
 [project.scripts]
+msh = "music_hands.cli:main"
 music-hands = "music_hands.app:main"
 music-hands-collect = "music_hands.collect:main"
 music-hands-train = "music_hands.train:main"
