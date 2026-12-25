@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import sys
 from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
@@ -13,7 +14,7 @@ from typing import Any
 
 from music_hands.chords import NO_CHORD
 from music_hands.classifier import extract_features
-from music_hands.core.workspace import resolve_workspace_path
+from music_hands.core.workspace import resolve_workspace_path, workspace_root
 from music_hands.gestures import Point
 
 VALID_HANDS = frozenset({"left", "right"})
@@ -90,22 +91,59 @@ def parse_landmarks(raw: object) -> tuple[Point, ...] | None:
     return parsed
 
 
+def resolve_expected_labels(
+    labels: Sequence[str] | None,
+    gestures: Sequence[str] | None,
+) -> tuple[str, ...] | None:
+    """Resolve explicit `--labels` or active `--gestures` (which auto-includes `'none'`)."""
+    if labels is not None and gestures is not None:
+        raise ValueError("Specify either --labels or --gestures, not both")
+    if gestures is not None:
+        if any(not name.strip() or name != name.strip() for name in gestures):
+            raise ValueError("Gesture names must be non-empty without surrounding whitespace")
+        return tuple(dict.fromkeys((*gestures, NO_CHORD)))
+    if labels is not None:
+        if any(not name.strip() or name != name.strip() for name in labels):
+            raise ValueError("Label names must be non-empty without surrounding whitespace")
+        return tuple(dict.fromkeys(labels))
+    return None
+
+
+def resolve_input_dataset(positional: Path | None, flag: Path | None) -> Path:
+    """Resolve the input dataset path, rejecting conflicting positional and `--dataset` args."""
+    if positional is not None and flag is not None and positional != flag:
+        raise ValueError("Specify the dataset either positionally or with --dataset, not both")
+    dataset_path = flag or positional or Path("artifacts/gesture_samples.jsonl")
+    if not dataset_path.exists() and not dataset_path.is_absolute():
+        candidate = workspace_root() / dataset_path
+        if candidate.exists():
+            return candidate
+    return dataset_path
+
+
 def _check_image_reference(
     row: dict[str, Any],
     manifest_path: Path,
     dataset_root: Path,
     location: str,
 ) -> str | None:
+    root_resolved = dataset_root.resolve()
     for key in IMAGE_PATH_KEYS:
         if key not in row:
             continue
         value = row[key]
         if not isinstance(value, str) or not value.strip():
             return f"{location}: field {key!r} must be a non-empty path string"
-        candidate = manifest_path.parent / value
+        raw_path = Path(value)
+        if raw_path.is_absolute():
+            return f"{location}: referenced image path escapes dataset directory ({value})"
+        candidate = manifest_path.parent / raw_path
         if not candidate.exists():
-            candidate = dataset_root / value
-        if not candidate.is_file() or candidate.stat().st_size == 0:
+            candidate = dataset_root / raw_path
+        resolved_candidate = candidate.resolve()
+        if not resolved_candidate.is_relative_to(root_resolved):
+            return f"{location}: referenced image path escapes dataset directory ({value})"
+        if not resolved_candidate.is_file() or resolved_candidate.stat().st_size == 0:
             return f"{location}: referenced image file missing or empty ({value})"
     return None
 
@@ -210,6 +248,8 @@ def validate_dataset(
     min_takes_per_label: int = 2,
 ) -> tuple[ValidationReport, list[DatasetRecord]]:
     """Validate a dataset file or directory and return the report and valid records."""
+    if min_takes_per_label < 1:
+        raise ValueError("min_takes_per_label must be at least 1")
     dataset_format, manifest_files = discover_dataset_files(dataset_path)
     allowed_set = set(allowed_labels) if allowed_labels else None
 
@@ -231,12 +271,25 @@ def validate_dataset(
 
     take_labels: dict[str, str] = {}
     take_hands: dict[str, str] = {}
+    take_sources: dict[str, Path] = {}
+    reported_duplicate_sources: set[tuple[str, Path]] = set()
     takes_by_label: dict[str, set[str]] = defaultdict(set)
     takes_by_label_hand: dict[tuple[str, str], set[str]] = defaultdict(set)
     label_counts: Counter[str] = Counter()
     hand_counts: Counter[str] = Counter()
 
     for record in valid_records:
+        if dataset_format == "image-samples" and record.source is not None:
+            prev_source = take_sources.setdefault(record.take, record.source)
+            if (
+                prev_source != record.source
+                and (record.take, record.source) not in reported_duplicate_sources
+            ):
+                reported_duplicate_sources.add((record.take, record.source))
+                errors.append(
+                    f"Take {record.take!r} is duplicated across manifests: "
+                    f"{prev_source} and {record.source}"
+                )
         prev_label = take_labels.setdefault(record.take, record.label)
         if prev_label != record.label:
             errors.append(
@@ -348,10 +401,15 @@ def configure(subparser: argparse.ArgumentParser) -> None:
     )
     subparser.add_argument(
         "--labels",
-        "--gestures",
         dest="labels",
         nargs="+",
-        help="Expected gesture/label names.",
+        help="Complete set of expected label names.",
+    )
+    subparser.add_argument(
+        "--gestures",
+        dest="gestures",
+        nargs="+",
+        help="Active gesture names ('none' is included automatically).",
     )
     subparser.add_argument(
         "--min-takes-per-label",
@@ -375,24 +433,35 @@ def configure(subparser: argparse.ArgumentParser) -> None:
 
 
 def _run(args: argparse.Namespace) -> int:
-    dataset_path = args.dataset_flag or args.dataset or Path("artifacts/gesture_samples.jsonl")
     try:
+        dataset_path = resolve_input_dataset(args.dataset, args.dataset_flag)
+        expected_labels = resolve_expected_labels(args.labels, getattr(args, "gestures", None))
         report_path = resolve_workspace_path(args.report) if args.report is not None else None
+        if report_path is not None:
+            if report_path.exists() and report_path.is_dir():
+                raise ValueError(f"Report path must be a file, not a directory: {report_path}")
+            if dataset_path.exists():
+                resolved_ds = dataset_path.resolve()
+                if report_path == resolved_ds or (
+                    dataset_path.is_dir() and report_path.is_relative_to(resolved_ds)
+                ):
+                    raise ValueError(
+                        "Report path must not overwrite or reside inside the input dataset"
+                    )
         report, _ = validate_dataset(
             dataset_path,
-            allowed_labels=args.labels,
+            allowed_labels=expected_labels,
             min_takes_per_label=args.min_takes_per_label,
         )
-    except (FileNotFoundError, ValueError) as exc:
-        print(f"Error: {exc}")
+        if report_path is not None:
+            report_path.parent.mkdir(parents=True, exist_ok=True)
+            report_path.write_text(
+                json.dumps(report.to_dict(), indent=2, allow_nan=False) + "\n",
+                encoding="utf-8",
+            )
+    except (OSError, ValueError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
         return 1
-
-    if report_path is not None:
-        report_path.parent.mkdir(parents=True, exist_ok=True)
-        report_path.write_text(
-            json.dumps(report.to_dict(), indent=2, allow_nan=False) + "\n",
-            encoding="utf-8",
-        )
 
     if args.json:
         print(json.dumps(report.to_dict(), indent=2, allow_nan=False))
