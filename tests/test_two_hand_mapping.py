@@ -270,13 +270,14 @@ def test_workspace_containment_helpers(tmp_path: Path, monkeypatch: pytest.Monke
 
     repo = tmp_path / "code"
     repo.mkdir()
+    (repo / "pyproject.toml").write_text("", encoding="utf-8")
     monkeypatch.setattr(workspace, "WORKSPACE_ROOT", repo)
     monkeypatch.chdir(repo)
 
     inside = workspace.workspace_output(Path("artifacts/out.json"))
     assert inside == (repo / "artifacts" / "out.json").resolve()
 
-    with pytest.raises(ValueError, match="escapes workspace"):
+    with pytest.raises(ValueError, match="inside the code workspace"):
         workspace.workspace_output(Path("../outside.json"))
 
     with pytest.raises(ValueError, match="escapes workspace"):
