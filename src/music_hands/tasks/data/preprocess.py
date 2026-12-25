@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
@@ -12,7 +13,11 @@ from typing import Any
 from music_hands.classifier import FEATURE_PAIRS, FEATURE_VERSION, extract_features
 from music_hands.core.workspace import resolve_output_path
 from music_hands.dataset import Sample, split_by_take
-from music_hands.tasks.data.validate import validate_dataset
+from music_hands.tasks.data.validate import (
+    resolve_expected_labels,
+    resolve_input_dataset,
+    validate_dataset,
+)
 
 DEFAULT_PROCESSED_OUTPUT = Path("artifacts/processed/dataset.json")
 
@@ -48,7 +53,17 @@ def preprocess_dataset(
     workspace_root: Path | None = None,
 ) -> tuple[Path, dict[str, Any]]:
     """Extract 210 normalized features, split by take, and write processed dataset."""
+    if not 0 < validation_fraction < 1:
+        raise ValueError("validation_fraction must be between zero and one")
     output_path = resolve_output_path(output, DEFAULT_PROCESSED_OUTPUT, root=workspace_root)
+    if output_path.exists() and output_path.is_dir():
+        raise ValueError(f"Output path must be a file, not a directory: {output_path}")
+    if dataset_path.exists():
+        resolved_ds = dataset_path.resolve()
+        if output_path == resolved_ds or (
+            dataset_path.is_dir() and output_path.is_relative_to(resolved_ds)
+        ):
+            raise ValueError("Output path must not overwrite or reside inside the input dataset")
     report, records = validate_dataset(dataset_path, allowed_labels=labels)
     if not report.valid:
         joined = "; ".join(report.errors[:5])
@@ -152,26 +167,32 @@ def configure(subparser: argparse.ArgumentParser) -> None:
     )
     subparser.add_argument(
         "--labels",
-        "--gestures",
         dest="labels",
         nargs="+",
-        help="Expected gesture/label names.",
+        help="Complete set of expected label names.",
+    )
+    subparser.add_argument(
+        "--gestures",
+        dest="gestures",
+        nargs="+",
+        help="Active gesture names ('none' is included automatically).",
     )
     subparser.set_defaults(handler=_run)
 
 
 def _run(args: argparse.Namespace) -> int:
-    dataset_path = args.dataset_flag or args.dataset or Path("artifacts/gesture_samples.jsonl")
     try:
+        dataset_path = resolve_input_dataset(args.dataset, args.dataset_flag)
+        expected_labels = resolve_expected_labels(args.labels, getattr(args, "gestures", None))
         output_path, payload = preprocess_dataset(
             dataset_path,
             output=args.output,
             validation_fraction=args.validation_fraction,
             seed=args.seed,
-            labels=args.labels,
+            labels=expected_labels,
         )
-    except (FileNotFoundError, ValueError) as exc:
-        print(f"Error: {exc}")
+    except (OSError, ValueError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
         return 1
 
     summary = payload["summary"]
