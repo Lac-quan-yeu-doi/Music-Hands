@@ -7,6 +7,9 @@ import sys
 from collections.abc import Sequence
 
 from music_hands.tasks.data import collect, inspect, preprocess, validate
+from music_hands.tasks.mapping import show as mapping_show
+from music_hands.tasks.mapping import validate as mapping_validate
+from music_hands.tasks.testing import mapping as test_mapping
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -34,6 +37,29 @@ def build_parser() -> argparse.ArgumentParser:
         "preprocess", help="Extract normalized features and split takes for training"
     )
     preprocess.configure(preprocessor)
+
+    mapping_parser = groups.add_parser(
+        "mapping",
+        help="Manage and validate gesture-to-chord mappings",
+    )
+    mapping_commands = mapping_parser.add_subparsers(dest="mapping_command", required=True)
+    mapping_show.configure(
+        mapping_commands.add_parser("show", help="Display the active two-hand chord mapping")
+    )
+    mapping_validate.configure(
+        mapping_commands.add_parser(
+            "validate", help="Validate a two-hand mapping configuration file"
+        )
+    )
+
+    test_parser = groups.add_parser(
+        "test",
+        help="Run functional checks on components and mappings",
+    )
+    test_commands = test_parser.add_subparsers(dest="test_command", required=True)
+    test_mapping.configure(
+        test_commands.add_parser("mapping", help="Verify chord resolution from pose pairs")
+    )
 
     return parser
 
