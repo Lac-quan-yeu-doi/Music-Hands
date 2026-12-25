@@ -71,6 +71,8 @@ class ChordClassifier:
     def load(cls, path: Path) -> "ChordClassifier":
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(payload, dict) or not isinstance(payload["labels"], list):
+                raise ValueError("Expected classifier JSON object with a labels list")
             labels = tuple(payload["labels"])
             weights = np.asarray(payload["weights"], dtype=float)
             intercepts = np.asarray(payload["intercepts"], dtype=float)

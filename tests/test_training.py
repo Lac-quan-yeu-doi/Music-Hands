@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from music_hands.app import run
+from music_hands.app import format_legend_lines, run
 from music_hands.chords import GESTURES_BY_LABEL, LABELS, NO_CHORD, load_mapping
 from music_hands.classifier import ChordClassifier, extract_features
 from music_hands.collect import collect, gesture_labels
@@ -214,6 +214,30 @@ def test_custom_gesture_collection_training_and_mapping(
     mapping_file.write_text(
         '{"my-pose": {"name": "Dm", "notes": ["D", "F", "A"]}}', encoding="utf-8"
     )
-    keys = iter((ord("q"),))
+    keys = iter((ord("Q"),))
     run(0, Path("unused.task"), 0.25, 0, classifier, mapping=load_mapping(mapping_file, classes))
     assert "Gesture: my-pose | Chord: Dm  D F A" in capsys.readouterr().out
+
+
+def test_legend_wraps_nine_poses_and_mapping_reports_unknown_preset(tmp_path: Path) -> None:
+    nine_labels = (
+        "count_1",
+        "count_2",
+        "count_3",
+        "count_4",
+        "count_5",
+        "pinch_index",
+        "pinch_middle",
+        "pinch_ring",
+        "pinch_pinky",
+        NO_CHORD,
+    )
+    bank = load_mapping(Path("docs/chord-bank-c-major.json"), nine_labels)
+    lines = format_legend_lines(nine_labels, bank)
+    assert len(lines) == 3
+    assert all(len(line) < 80 for line in lines)
+
+    bad_mapping = tmp_path / "bad_mapping.json"
+    bad_mapping.write_text('{"count_1": "Dm"}', encoding="utf-8")
+    with pytest.raises(ValueError, match="Unknown preset chord 'Dm'"):
+        load_mapping(bad_mapping, nine_labels)

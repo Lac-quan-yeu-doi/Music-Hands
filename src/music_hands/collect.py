@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from music_hands.chords import LABELS, NO_CHORD
 from music_hands.classifier import extract_features
-from music_hands.core.workspace import ARTIFACTS, workspace_output
+from music_hands.core.workspace import ARTIFACTS, WORKSPACE_ROOT, workspace_output
 from music_hands.dataset import append_take, load_samples
 from music_hands.gestures import Point
 
@@ -34,6 +34,8 @@ def collect(
     dataset: Path,
     samples_per_take: int,
     labels: Sequence[str] = LABELS,
+    *,
+    mirror_input: bool = False,
 ) -> None:
     from music_hands.camera import open_hand_camera, show_frame
 
@@ -47,7 +49,8 @@ def collect(
     recording: list[tuple[Point, ...]] | None = None
     next_sample_ms = 0
     message = "Select a label, form the pose, then press Space"
-    with open_hand_camera(camera_index, model) as frames:
+    camera_kwargs = {"mirror_input": True} if mirror_input else {}
+    with open_hand_camera(camera_index, model, **camera_kwargs) as frames:
         for frame in frames:
             if (
                 recording is not None
@@ -81,6 +84,8 @@ def collect(
                 ),
             )
             key = show_frame(WINDOW, frame.image, lines)
+            if key is not None and ord("A") <= key <= ord("Z"):
+                key += 32
             if key in (None, ord("q"), 27):
                 break
             if key == ord("x"):
@@ -101,9 +106,18 @@ def main() -> None:
     parser.add_argument("--dataset", type=Path, default=DEFAULT_DATASET)
     parser.add_argument("--samples-per-take", type=int, default=30)
     parser.add_argument("--gestures", nargs="+", help="Custom gesture names; key 0 is always none")
+    parser.add_argument(
+        "--mirror-input",
+        action="store_true",
+        help="Use if your webcam already mirrors the raw video feed",
+    )
     args = parser.parse_args()
     if args.samples_per_take < 1:
         parser.error("--samples-per-take must be positive")
+    if not args.model.is_file() and not args.model.is_absolute():
+        candidate = WORKSPACE_ROOT / args.model
+        if candidate.is_file():
+            args.model = candidate
     if not args.model.is_file():
         parser.error(f"Model not found: {args.model}")
     try:
@@ -113,6 +127,7 @@ def main() -> None:
             args.dataset,
             args.samples_per_take,
             gesture_labels(args.gestures),
+            mirror_input=args.mirror_input,
         )
     except (OSError, RuntimeError, ValueError) as error:
         parser.exit(1, f"{error}\n")

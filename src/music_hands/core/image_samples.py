@@ -8,6 +8,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
+import cv2
+import numpy as np
+
 from music_hands.core.workspace import workspace_output
 from music_hands.gestures import Point
 
@@ -28,27 +31,68 @@ class SavedTake:
     images: tuple[Path, ...]
 
 
+def read_image(path: Path) -> np.ndarray | None:
+    """Load a BGR image reliably across Unicode paths, returning None if unreadable."""
+    try:
+        if not path.is_file():
+            return None
+        buffer = np.frombuffer(path.read_bytes(), dtype=np.uint8)
+        if buffer.size == 0:
+            return None
+        return cv2.imdecode(buffer, cv2.IMREAD_COLOR)
+    except OSError:
+        return None
+
+
 def list_saved_takes(dataset: Path) -> list[SavedTake]:
     """Return saved image takes from a dataset directory."""
     if not dataset.is_dir():
         return []
     takes: list[SavedTake] = []
     for manifest in sorted(dataset.glob("take-*/samples.jsonl")):
-        rows = [
-            json.loads(line)
-            for line in manifest.read_text(encoding="utf-8").splitlines()
-            if line.strip()
-        ]
+        take_dir = manifest.parent.resolve()
+        rows: list[dict] = []
+        for line_number, line in enumerate(manifest.read_text(encoding="utf-8").splitlines(), 1):
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+                if not isinstance(row, dict):
+                    raise ValueError("Expected JSON object")
+                hand = row["hand"]
+                label = row["label"]
+                take_name = row.get("take", manifest.parent.name)
+                if (
+                    hand not in {"left", "right"}
+                    or not isinstance(label, str)
+                    or not label.strip()
+                    or not isinstance(take_name, str)
+                    or not take_name.strip()
+                ):
+                    raise ValueError("Invalid take metadata")
+                if "image" in row:
+                    image_name = row["image"]
+                    if not isinstance(image_name, str) or not image_name.strip():
+                        raise ValueError("Invalid image filename")
+                    resolved_img = (take_dir / image_name).resolve()
+                    if not resolved_img.is_relative_to(take_dir):
+                        raise ValueError("Image path escapes take directory")
+                rows.append(row)
+            except (KeyError, TypeError, ValueError) as error:
+                raise ValueError(f"Invalid take manifest at {manifest}:{line_number}") from error
         if not rows:
             continue
         first = rows[0]
+        hand, label = first["hand"], first["label"]
+        if any(row["hand"] != hand or row["label"] != label for row in rows):
+            raise ValueError(f"Inconsistent hand or pose label in {manifest}")
         images = tuple(manifest.parent / row["image"] for row in rows if "image" in row)
         takes.append(
             SavedTake(
                 path=manifest.parent,
                 take=first.get("take", manifest.parent.name),
-                hand=first["hand"],
-                label=first["label"],
+                hand=hand,
+                label=label,
                 images=images,
             )
         )
@@ -69,6 +113,8 @@ def save_image_take(
     if not samples or hand not in {"left", "right"} or not label or not session:
         raise ValueError("A take needs a session, hand, pose label and samples")
     dataset = workspace_output(dataset)
+    if dataset.exists() and not dataset.is_dir():
+        raise ValueError(f"Dataset path must be a directory, not a file: {dataset}")
     dataset.mkdir(parents=True, exist_ok=True)
     take = f"take-{uuid4().hex}"
     destination = dataset / take
@@ -92,5 +138,5 @@ def save_image_take(
                     "image": filename,
                 }
                 manifest.write(json.dumps(row, allow_nan=False) + "\n")
-        staging.rename(destination)
+        staging.replace(destination)
     return destination

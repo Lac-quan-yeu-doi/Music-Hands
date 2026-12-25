@@ -57,11 +57,7 @@ def _frames(
             yield HandFrame(frame, (), timestamp, hand_count=hand_count)
             continue
         points = tuple((p.x, p.y, p.z) for p in result.hand_world_landmarks[0])
-        image_points = (
-            tuple((p.x, p.y) for p in result.hand_landmarks[0])
-            if mirror_input
-            else tuple((1 - p.x, p.y) for p in result.hand_landmarks[0])
-        )
+        image_points = tuple((1 - p.x, p.y) for p in result.hand_landmarks[0])
         hand = None
         if result.handedness and result.handedness[0]:
             name = result.handedness[0][0].category_name
@@ -113,6 +109,13 @@ def open_hand_camera(
         cv2.destroyAllWindows()
 
 
+def normalize_key(key: int | None) -> int | None:
+    """Fold ASCII uppercase letters to lowercase so Caps Lock or Shift works."""
+    if key is not None and ord("A") <= key <= ord("Z"):
+        return key + 32
+    return key
+
+
 def show_frame(window: str, frame: np.ndarray, lines: tuple[str, ...]) -> int | None:
     """Display status text and return the key pressed, or None when closed."""
     for index, line in enumerate(lines):
@@ -120,7 +123,7 @@ def show_frame(window: str, frame: np.ndarray, lines: tuple[str, ...]) -> int | 
         cv2.putText(frame, line, position, cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 0, 0), 4)
         cv2.putText(frame, line, position, cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 1)
     cv2.imshow(window, frame)
-    key = cv2.waitKey(1) & 0xFF
+    key = normalize_key(cv2.waitKey(1) & 0xFF)
     if key in (ord("q"), 27):
         return key
     try:
