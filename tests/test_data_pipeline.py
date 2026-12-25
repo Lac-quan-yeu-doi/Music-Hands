@@ -231,3 +231,115 @@ def test_preprocess_image_samples_jsonl_output_and_containment(
 
     escape_code = cli.main(["data", "preprocess", str(img_dir), "--output", "../escape.json"])
     assert escape_code == 1
+
+
+def test_gestures_flag_includes_none_and_blocks_traversal_and_overwrites(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_root = tmp_path / "repo"
+    fake_root.mkdir()
+    (fake_root / "pyproject.toml").write_text("", encoding="utf-8")
+    monkeypatch.setattr(workspace, "WORKSPACE_ROOT", fake_root)
+
+    img_dir = _write_image_sample_dataset(fake_root / "imgs", takes_per_gesture=2)
+    # `--gestures` omits 'none' across collect/train, so validate & preprocess must allow 'none'.
+    assert cli.main(["data", "validate", str(img_dir), "--gestures", "count_1", "count_2"]) == 0
+    assert (
+        cli.main(
+            [
+                "data",
+                "preprocess",
+                str(img_dir),
+                "--gestures",
+                "count_1",
+                "count_2",
+                "--output",
+                "artifacts/processed/from_gestures.json",
+            ]
+        )
+        == 0
+    )
+    # Conflicting --labels and --gestures or positional + --dataset must fail cleanly.
+    assert (
+        cli.main(
+            [
+                "data",
+                "validate",
+                str(img_dir),
+                "--labels",
+                "count_1",
+                "--gestures",
+                "count_1",
+            ]
+        )
+        == 1
+    )
+    assert cli.main(["data", "validate", str(img_dir), "--dataset", str(fake_root / "other")]) == 1
+    assert cli.main(["data", "validate", str(img_dir), "--min-takes-per-label", "0"]) == 1
+    assert cli.main(["data", "preprocess", str(img_dir), "--validation-fraction", "1.5"]) == 1
+
+    # Prevent overwriting input dataset or writing processed files inside an image-samples dir.
+    jsonl_ds = _write_jsonl_dataset(fake_root / "artifacts" / "raw.jsonl")
+    assert cli.main(["data", "preprocess", str(jsonl_ds), "--output", str(jsonl_ds)]) == 1
+    assert cli.main(["data", "validate", str(jsonl_ds), "--report", str(jsonl_ds)]) == 1
+    assert (
+        cli.main(
+            [
+                "data",
+                "preprocess",
+                str(img_dir),
+                "--output",
+                str(img_dir / "nested" / "samples.jsonl"),
+            ]
+        )
+        == 1
+    )
+    existing_dir = fake_root / "artifacts" / "dir_target"
+    existing_dir.mkdir(parents=True)
+    assert cli.main(["data", "preprocess", str(jsonl_ds), "--output", str(existing_dir)]) == 1
+
+    # Image reference escaping dataset directory must be flagged invalid.
+    outside_secret = fake_root / "secret.png"
+    outside_secret.write_bytes(b"\x89PNG\r\n\x1a\nsecret")
+    traversal_dir = fake_root / "traversal_imgs"
+    take_dir = traversal_dir / "take-001"
+    take_dir.mkdir(parents=True)
+    (take_dir / "samples.jsonl").write_text(
+        json.dumps(
+            {
+                "take_id": "t1",
+                "hand": "left",
+                "gesture": "count_1",
+                "image": "../../secret.png",
+                "landmarks": [list(pt) for pt in _pose("C")],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    traversal_report, _ = validate_dataset(traversal_dir)
+    assert traversal_report.valid is False
+    assert any("escapes dataset directory" in err for err in traversal_report.errors)
+
+    # Duplicate take ID across distinct take manifests must be flagged invalid.
+    dup_dir = fake_root / "dup_imgs"
+    for folder in ("take-a", "take-b"):
+        d = dup_dir / folder
+        d.mkdir(parents=True)
+        (d / "f.png").write_bytes(b"\x89PNG\r\n\x1a\nfake")
+        (d / "samples.jsonl").write_text(
+            json.dumps(
+                {
+                    "take_id": "same-take",
+                    "hand": "left",
+                    "gesture": "count_1",
+                    "image": "f.png",
+                    "landmarks": [list(pt) for pt in _pose("C")],
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+    dup_report, _ = validate_dataset(dup_dir)
+    assert dup_report.valid is False
+    assert any("duplicated across manifests" in err for err in dup_report.errors)
