@@ -11,6 +11,12 @@ from music_hands.core.chords import DEFAULT_TWO_HAND_MAPPING, load_two_hand_mapp
 
 def run(args: argparse.Namespace) -> int:
     """Execute the `msh test mapping` command."""
+    if args.all and (args.left is not None or args.right is not None):
+        print(
+            "Error: cannot combine --all with --left or --right.",
+            file=sys.stderr,
+        )
+        return 2
     if not args.all and (args.left is None or args.right is None):
         print(
             "Error: specify both --left <pose> and --right <pose>, or use --all.",
@@ -29,10 +35,11 @@ def run(args: argparse.Namespace) -> int:
 
     if args.all:
         combinations = mapping.all_combinations()
+        expected = len(mapping.left_families) * len(mapping.right_variations)
         for left_pose, right_pose, chord in combinations:
             notes = ", ".join(chord.notes)
             print(f"{left_pose:<13} + {right_pose:<13} -> {chord.name:<8} ({notes})")
-        print(f"Verified {len(combinations)}/81 chord combinations.")
+        print(f"Verified {len(combinations)}/{expected} chord combinations.")
         return 0
 
     try:

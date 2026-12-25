@@ -33,7 +33,7 @@ def chord_for_gesture(gesture: Gesture | None) -> Chord | None:
 def load_mapping(path: Path, labels: Sequence[str]) -> dict[str, Chord]:
     """Load the selected musical assignments for a trained set of gestures."""
     try:
-        entries = json.loads(path.read_text(encoding="utf-8"))
+        entries = json.loads(path.read_text(encoding="utf-8-sig"))
         if not isinstance(entries, dict):
             raise ValueError("Expected a JSON object")
         mapping = {}
