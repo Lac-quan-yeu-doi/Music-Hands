@@ -19,6 +19,7 @@ dependencies = [
 music-hands = "music_hands.app:main"
 music-hands-collect = "music_hands.collect:main"
 music-hands-train = "music_hands.train:main"
+msh = "music_hands.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8,<10", "ruff>=0.9,<1", "pymarkdownlnt>=0.9,<1"]
