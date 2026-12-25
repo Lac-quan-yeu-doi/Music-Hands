@@ -8,10 +8,11 @@ from uuid import uuid4
 
 from music_hands.chords import LABELS, NO_CHORD
 from music_hands.classifier import extract_features
+from music_hands.core.workspace import ARTIFACTS, workspace_output
 from music_hands.dataset import append_take, load_samples
 from music_hands.gestures import Point
 
-DEFAULT_DATASET = Path("../artifacts/gesture_samples.jsonl")
+DEFAULT_DATASET = ARTIFACTS / "gesture_samples.jsonl"
 WINDOW = "Music Hands - Collect Training Examples"
 
 
@@ -36,6 +37,7 @@ def collect(
 ) -> None:
     from music_hands.camera import open_hand_camera, show_frame
 
+    dataset = workspace_output(dataset)
     samples = load_samples(dataset, labels) if dataset.exists() else []
     counts = Counter(sample.label for sample in samples)
     take_counts = Counter(label for label, _ in {(sample.label, sample.take) for sample in samples})
