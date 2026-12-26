@@ -79,8 +79,12 @@ def configure(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--camera", type=int, default=0)
     parser.add_argument("--hand", choices=("both", "left", "right"), default="both")
     parser.add_argument("--pose", choices=tuple(POSES), help="Collect just one pose")
-    parser.add_argument("--takes", type=int, default=5, help="Takes per hand and pose")
-    parser.add_argument("--samples", type=int, default=30, help="Images per take")
+    parser.add_argument(
+        "--takes", type=int, default=2, help="Takes per hand and pose (default: %(default)s)"
+    )
+    parser.add_argument(
+        "--samples", type=int, default=10, help="Images per take (default: %(default)s)"
+    )
     parser.add_argument(
         "--mirror-input",
         action="store_true",

@@ -9,7 +9,7 @@ or use the manual collector below for landmark-only datasets.
 ## Guided image collection
 
 Run from the repository root after installing dependencies and the Hand
-Landmarker model. The default target is five takes of 30 images for each of the
+Landmarker model. The default target is two takes of 10 images for each of the
 ten poses on each hand.
 
 ```powershell
