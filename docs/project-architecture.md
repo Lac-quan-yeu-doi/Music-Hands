@@ -216,15 +216,15 @@ recognition during performance depends on hand shape regardless of position.
 
 ### Initial collection target
 
-| Parameter | Proposed default |
+| Parameter | Default |
 | --- | --- |
 | Active poses | 9 |
 | Neutral pose | 1 |
 | Hands | 2 |
-| Takes per pose per hand | 5 |
-| Frames per take | 30 |
+| Takes per pose per hand | 2 |
+| Frames per take | 10 |
 | Sample interval | 100 ms |
-| Total target | 100 takes, 3,000 frames |
+| Total target | 40 takes, 400 frames |
 
 Both hands use the same ten physical pose labels. The shared classifier learns
 shape identity and the runtime resolves the approved 81 chord combinations
