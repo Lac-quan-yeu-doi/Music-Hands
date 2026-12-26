@@ -25,14 +25,62 @@ class ComparisonRow:
     source: str
 
 
-def _load_report_json(path: Path) -> dict[str, Any]:
+def _read_json(path: Path) -> Any:
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, json.JSONDecodeError) as error:
         raise ValueError(f"Invalid report JSON: {path}") from error
+
+
+def _validate_report_payload(payload: Any, path: Path) -> dict[str, Any]:
     if not isinstance(payload, dict) or "classifier" not in payload:
         raise ValueError(f"Missing classifier metrics in report: {path}")
+    metrics = payload["classifier"]
+    if not isinstance(metrics, dict):
+        raise ValueError(f"Missing classifier metrics in report: {path}")
+    for key in ("accuracy", "macro_f1"):
+        value = metrics.get(key)
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            raise ValueError(f"Missing classifier metrics in report: {path}")
     return payload
+
+
+def _load_report_json(path: Path) -> dict[str, Any]:
+    return _validate_report_payload(_read_json(path), path)
+
+
+def _looks_like_model(payload: Any, path: Path) -> bool:
+    if path.name == "classifier.json":
+        return True
+    if not isinstance(payload, dict) or "classifier" in payload:
+        return False
+    return {"feature_version", "labels", "weights", "intercepts"} <= payload.keys()
+
+
+def _resolve_model_target(
+    candidate: Path,
+    target: Path,
+    dataset: Path | None,
+    min_confidence: float,
+    root: Path,
+) -> tuple[str, dict[str, Any], str]:
+    if dataset is not None:
+        report = evaluate_model(
+            dataset=dataset,
+            model=candidate,
+            min_confidence=min_confidence,
+            workspace_root=root,
+        )
+        name = candidate.parent.name if candidate.name == "classifier.json" else candidate.stem
+        return name, report, str(candidate)
+    sibling_report = candidate.parent / "report.json"
+    if sibling_report.is_file():
+        report = _load_report_json(sibling_report)
+        name = str(report.get("run_id") or candidate.parent.name)
+        return name, report, str(sibling_report)
+    raise ValueError(
+        f"Target {target} is a model without a report.json; pass --dataset to evaluate it."
+    )
 
 
 def _resolve_target_report(
@@ -41,59 +89,35 @@ def _resolve_target_report(
     min_confidence: float,
     root: Path,
 ) -> tuple[str, dict[str, Any], str]:
-    candidate = (target if target.is_absolute() else root / target).resolve()
+    candidate = resolve_workspace_path(target, root)
     if not candidate.exists():
         raise ValueError(f"Comparison target does not exist: {target}")
 
     if candidate.is_dir():
         model_file = candidate / "classifier.json"
         report_file = candidate / "report.json"
-        if dataset is not None and model_file.is_file():
-            report = evaluate_model(
-                dataset=dataset,
-                model=model_file,
-                min_confidence=min_confidence,
-                workspace_root=root,
+        if model_file.is_file():
+            if dataset is not None:
+                return _resolve_model_target(model_file, target, dataset, min_confidence, root)
+            if report_file.is_file():
+                report = _load_report_json(report_file)
+                name = str(report.get("run_id") or candidate.name)
+                return name, report, str(report_file)
+            raise ValueError(
+                f"Run directory {target} has no report.json; pass --dataset to evaluate it."
             )
-            return candidate.name, report, str(model_file)
         if report_file.is_file():
             report = _load_report_json(report_file)
             name = str(report.get("run_id") or candidate.name)
             return name, report, str(report_file)
         raise ValueError(f"No report.json or classifier.json found in directory: {target}")
 
-    if candidate.name == "classifier.json" or (
-        candidate.suffix == ".json" and "classifier" not in _safe_read_keys(candidate)
-    ):
-        if dataset is not None:
-            report = evaluate_model(
-                dataset=dataset,
-                model=candidate,
-                min_confidence=min_confidence,
-                workspace_root=root,
-            )
-            name = candidate.parent.name if candidate.name == "classifier.json" else candidate.stem
-            return name, report, str(candidate)
-        sibling_report = candidate.parent / "report.json"
-        if sibling_report.is_file():
-            report = _load_report_json(sibling_report)
-            name = str(report.get("run_id") or candidate.parent.name)
-            return name, report, str(sibling_report)
-        raise ValueError(
-            f"Target {target} is a model without a report.json; pass --dataset to evaluate it."
-        )
-
-    report = _load_report_json(candidate)
+    payload = _read_json(candidate)
+    if _looks_like_model(payload, candidate):
+        return _resolve_model_target(candidate, target, dataset, min_confidence, root)
+    report = _validate_report_payload(payload, candidate)
     name = str(report.get("run_id") or candidate.parent.name or candidate.stem)
     return name, report, str(candidate)
-
-
-def _safe_read_keys(path: Path) -> set[str]:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return set()
-    return set(data.keys()) if isinstance(data, dict) else set()
 
 
 def compare_runs(
@@ -203,15 +227,12 @@ def format_comparison_table(rows: Sequence[ComparisonRow]) -> str:
 
 
 def _run_cli(args: argparse.Namespace) -> int:
-    try:
-        rows = compare_runs(
-            targets=args.targets,
-            dataset=args.dataset,
-            min_confidence=args.min_confidence,
-            output=args.output,
-        )
-    except (OSError, ValueError) as error:
-        raise SystemExit(f"Error: {error}") from error
+    rows = compare_runs(
+        targets=args.targets,
+        dataset=args.dataset,
+        min_confidence=args.min_confidence,
+        output=args.output,
+    )
 
     print(format_comparison_table(rows))
     if args.output is not None:

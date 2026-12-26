@@ -41,13 +41,51 @@ def generate_run_id() -> str:
     return f"run-{stamp}-{uuid4().hex[:6]}"
 
 
-def load_training_config(config_path: Path) -> dict[str, Any]:
-    """Load training settings from a TOML file."""
-    with config_path.open("rb") as file:
-        data = tomllib.load(file)
-    if "training" in data and isinstance(data["training"], dict):
+def load_training_config(
+    config_path: Path,
+    workspace_root: Path | None = None,
+) -> dict[str, Any]:
+    """Load training settings from a workspace TOML file."""
+    root = (workspace_root or get_workspace_root()).resolve()
+    resolved_path = resolve_workspace_path(config_path, root)
+    data = tomllib.loads(resolved_path.read_text(encoding="utf-8-sig"))
+    if "training" in data:
+        if not isinstance(data["training"], dict):
+            raise ValueError("[training] in the training config must be a TOML table")
         return data["training"]
     return data
+
+
+def _config_path(value: object, name: str) -> Path:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"Training config {name!r} must be a non-empty path string")
+    return Path(value)
+
+
+def _config_int(value: object, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"Training config {name!r} must be an integer")
+    return value
+
+
+def _config_float(value: object, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"Training config {name!r} must be a number")
+    return float(value)
+
+
+def _config_bool(value: object, name: str) -> bool:
+    if not isinstance(value, bool):
+        raise ValueError(f"Training config {name!r} must be true or false")
+    return value
+
+
+def _config_gestures(value: object) -> list[str] | None:
+    if value is None:
+        return None
+    if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
+        raise ValueError("Training config 'gestures' must be a list of gesture names")
+    return value
 
 
 def run_training(
@@ -69,9 +107,11 @@ def run_training(
 
     root = (workspace_root or get_workspace_root()).resolve()
     resolved_models_dir = resolve_workspace_path(output_dir, root)
-    resolved_dataset = dataset if dataset.is_absolute() else (root / dataset).resolve()
+    resolved_dataset = resolve_workspace_path(dataset, root)
     chosen_run_id = validate_run_id(run_id) if run_id is not None else generate_run_id()
     run_dir = resolve_workspace_path(resolved_models_dir / chosen_run_id, root)
+    if run_dir.exists() and not run_dir.is_dir():
+        raise ValueError(f"Run path already exists and is not a directory: {run_dir}")
     if run_dir.exists() and any(run_dir.iterdir()):
         raise ValueError(f"Run directory already exists and is not empty: {run_dir}")
 
@@ -95,7 +135,7 @@ def run_training(
         "run_id": chosen_run_id,
         "created_at": datetime.now(UTC).isoformat(),
         "feature_version": FEATURE_VERSION,
-        "dataset": str(resolved_dataset),
+        "dataset": to_workspace_relative(resolved_dataset, root),
         "model_path": to_workspace_relative(model_path, root),
         **base_report,
         "labels": list(base_report["labels"]),
@@ -116,30 +156,54 @@ def run_training(
 
 
 def _resolve_cli_options(args: argparse.Namespace) -> dict[str, Any]:
+    root = get_workspace_root().resolve()
     config: dict[str, Any] = {}
     if args.config is not None:
-        config = load_training_config(args.config)
+        config = load_training_config(args.config, root)
+
+    config_dataset = _config_path(config["dataset"], "dataset") if "dataset" in config else None
+    config_output_dir = (
+        _config_path(config["output_dir"], "output_dir") if "output_dir" in config else None
+    )
+    config_run_id: str | None = None
+    if "run_id" in config:
+        if not isinstance(config["run_id"], str):
+            raise ValueError("Training config 'run_id' must be a string")
+        config_run_id = config["run_id"]
+    config_validation_fraction = (
+        _config_float(config["validation_fraction"], "validation_fraction")
+        if "validation_fraction" in config
+        else 0.2
+    )
+    config_seed = _config_int(config["seed"], "seed") if "seed" in config else 42
+    config_min_confidence = (
+        _config_float(config["min_confidence"], "min_confidence")
+        if "min_confidence" in config
+        else 0.65
+    )
+    config_gestures = _config_gestures(config["gestures"]) if "gestures" in config else None
+    config_activate = (
+        _config_bool(config["activate"], "activate") if "activate" in config else False
+    )
 
     dataset = args.dataset or (
-        Path(config["dataset"]) if "dataset" in config else DEFAULT_DATASET_PATH
+        config_dataset if config_dataset is not None else DEFAULT_DATASET_PATH
     )
     output_dir = args.output_dir or (
-        Path(config["output_dir"]) if "output_dir" in config else DEFAULT_MODELS_DIR
+        config_output_dir if config_output_dir is not None else DEFAULT_MODELS_DIR
     )
-    run_id = args.run_id if args.run_id is not None else config.get("run_id")
+    run_id = args.run_id if args.run_id is not None else config_run_id
     validation_fraction = (
         args.validation_fraction
         if args.validation_fraction is not None
-        else float(config.get("validation_fraction", 0.2))
+        else config_validation_fraction
     )
-    seed = args.seed if args.seed is not None else int(config.get("seed", 42))
+    seed = args.seed if args.seed is not None else config_seed
     min_confidence = (
-        args.min_confidence
-        if args.min_confidence is not None
-        else float(config.get("min_confidence", 0.65))
+        args.min_confidence if args.min_confidence is not None else config_min_confidence
     )
-    gestures = args.gestures if args.gestures is not None else config.get("gestures")
-    activate = bool(args.activate or config.get("activate", False))
+    gestures = args.gestures if args.gestures is not None else config_gestures
+    activate = bool(args.activate or config_activate)
     return {
         "dataset": dataset,
         "output_dir": output_dir,
@@ -153,11 +217,8 @@ def _resolve_cli_options(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def _run_cli(args: argparse.Namespace) -> int:
-    try:
-        options = _resolve_cli_options(args)
-        result = run_training(**options)
-    except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
-        raise SystemExit(f"Error: {error}") from error
+    options = _resolve_cli_options(args)
+    result = run_training(**options)
 
     metrics = result.report["classifier"]
     print(f"Run ID: {result.run_id}")

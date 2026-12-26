@@ -40,10 +40,14 @@ def read_active_model(
     if not active_file.is_file():
         return None
     try:
-        payload = json.loads(active_file.read_text(encoding="utf-8"))
+        payload = json.loads(active_file.read_text(encoding="utf-8-sig"))
     except (OSError, json.JSONDecodeError) as error:
         raise ValueError(f"Invalid active model pointer: {active_file}") from error
-    if not isinstance(payload, dict) or "model_path" not in payload:
+    if (
+        not isinstance(payload, dict)
+        or not isinstance(payload.get("model_path"), str)
+        or not payload["model_path"].strip()
+    ):
         raise ValueError(f"Invalid active model pointer: {active_file}")
     return payload
 
@@ -68,16 +72,24 @@ def _read_run_report(run_dir: Path) -> tuple[float | None, float | None, str | N
     if not report_path.is_file():
         return None, None, None
     try:
-        report = json.loads(report_path.read_text(encoding="utf-8"))
+        report = json.loads(report_path.read_text(encoding="utf-8-sig"))
     except (OSError, json.JSONDecodeError):
         return None, None, None
-    metrics = report.get("classifier", {})
+    if not isinstance(report, dict):
+        return None, None, None
+    metrics = report.get("classifier")
+    if not isinstance(metrics, dict):
+        return None, None, None
     accuracy = metrics.get("accuracy")
     macro_f1 = metrics.get("macro_f1")
     created_at = report.get("created_at")
     return (
-        float(accuracy) if isinstance(accuracy, int | float) else None,
-        float(macro_f1) if isinstance(macro_f1, int | float) else None,
+        float(accuracy)
+        if isinstance(accuracy, int | float) and not isinstance(accuracy, bool)
+        else None,
+        float(macro_f1)
+        if isinstance(macro_f1, int | float) and not isinstance(macro_f1, bool)
+        else None,
         str(created_at) if isinstance(created_at, str) else None,
     )
 
@@ -96,7 +108,8 @@ def list_models(
     active_path: Path | None = None
     active_run_id: str | None = None
     if active_payload is not None:
-        active_run_id = active_payload.get("run_id")
+        raw_run_id = active_payload.get("run_id")
+        active_run_id = raw_run_id if isinstance(raw_run_id, str) else None
         try:
             active_path = resolve_workspace_path(Path(str(active_payload["model_path"])), root)
         except ValueError:
@@ -150,9 +163,9 @@ def activate_model(
     resolved_dir = resolve_workspace_path(models_dir or DEFAULT_MODELS_DIR, root)
     target_str = str(target)
 
-    run_candidate = resolved_dir / target_str / "classifier.json"
+    run_candidate = resolve_workspace_path(resolved_dir / target_str / "classifier.json", root)
     if run_candidate.is_file():
-        model_path = resolve_workspace_path(run_candidate, root)
+        model_path = run_candidate
         run_id = target_str
     else:
         resolved_target = resolve_workspace_path(Path(target_str), root)
@@ -215,10 +228,7 @@ def format_models_table(
 
 
 def _run_list(args: argparse.Namespace) -> int:
-    try:
-        entries = list_models(args.models_dir)
-    except ValueError as error:
-        raise SystemExit(f"Error: {error}") from error
+    entries = list_models(args.models_dir)
     if not entries:
         print(f"No trained models found in {args.models_dir}.")
         return 0
@@ -227,10 +237,7 @@ def _run_list(args: argparse.Namespace) -> int:
 
 
 def _run_activate(args: argparse.Namespace) -> int:
-    try:
-        payload = activate_model(args.target, args.models_dir)
-    except (OSError, ValueError) as error:
-        raise SystemExit(f"Error: {error}") from error
+    payload = activate_model(args.target, args.models_dir)
     print(f"Activated model: {payload['run_id']} ({payload['model_path']})")
     return 0
 

@@ -11,6 +11,7 @@ from music_hands.core.workspace import (
     DEFAULT_MODELS_DIR,
     get_workspace_root,
     resolve_workspace_path,
+    to_workspace_relative,
 )
 from music_hands.dataset import load_samples
 from music_hands.tasks.model.manage import resolve_active_model_path
@@ -30,11 +31,11 @@ def evaluate_model(
 
     root = (workspace_root or get_workspace_root()).resolve()
     resolved_model = (
-        (model if model.is_absolute() else root / model).resolve()
+        resolve_workspace_path(model, root)
         if model is not None
         else resolve_active_model_path(models_dir, root)
     )
-    resolved_dataset = (dataset if dataset.is_absolute() else root / dataset).resolve()
+    resolved_dataset = resolve_workspace_path(dataset, root)
 
     classifier = ChordClassifier.load(resolved_model)
     samples = load_samples(resolved_dataset, classifier.labels)
@@ -50,8 +51,8 @@ def evaluate_model(
     metrics = compute_metrics(true_labels, predicted_labels, classifier.labels)
 
     result: dict[str, Any] = {
-        "model_path": str(resolved_model),
-        "dataset": str(resolved_dataset),
+        "model_path": to_workspace_relative(resolved_model, root),
+        "dataset": to_workspace_relative(resolved_dataset, root),
         "feature_version": FEATURE_VERSION,
         "labels": list(classifier.labels),
         "min_confidence": min_confidence,
@@ -120,15 +121,13 @@ def format_evaluation_summary(result: dict[str, Any]) -> str:
 
 
 def _run_cli(args: argparse.Namespace) -> int:
-    try:
-        result = evaluate_model(
-            dataset=args.dataset,
-            model=args.model,
-            min_confidence=args.min_confidence,
-            report_path=args.report,
-        )
-    except (OSError, ValueError) as error:
-        raise SystemExit(f"Error: {error}") from error
+    result = evaluate_model(
+        dataset=args.dataset,
+        model=args.model,
+        min_confidence=args.min_confidence,
+        report_path=args.report,
+        models_dir=args.models_dir,
+    )
 
     print(format_evaluation_summary(result))
     if args.report is not None:
@@ -159,5 +158,11 @@ def configure(subparser: argparse.ArgumentParser) -> None:
         "--report",
         type=Path,
         help="Optional output path for JSON evaluation report (inside workspace)",
+    )
+    subparser.add_argument(
+        "--models-dir",
+        type=Path,
+        default=DEFAULT_MODELS_DIR,
+        help="Directory containing the active model pointer (default: artifacts/models)",
     )
     subparser.set_defaults(handler=_run_cli)

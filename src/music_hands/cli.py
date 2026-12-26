@@ -1,6 +1,7 @@
 """Unified `msh` command-line interface for Music Hands."""
 
 import argparse
+import sys
 from collections.abc import Sequence
 
 from music_hands.tasks.model import manage as model_manage
@@ -41,7 +42,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if handler is None:
         parser.print_help()
         return 2
-    return int(handler(args))
+    try:
+        return int(handler(args))
+    except (OSError, RuntimeError, TypeError, ValueError) as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

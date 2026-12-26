@@ -68,7 +68,7 @@ class ChordClassifier:
     @classmethod
     def load(cls, path: Path) -> "ChordClassifier":
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
+            payload = json.loads(path.read_text(encoding="utf-8-sig"))
             labels = tuple(payload["labels"])
             weights = np.asarray(payload["weights"], dtype=float)
             intercepts = np.asarray(payload["intercepts"], dtype=float)

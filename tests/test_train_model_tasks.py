@@ -279,3 +279,170 @@ def test_model_list_and_activate_cli(
 
     with pytest.raises(ValueError, match="Model file not found"):
         activate_model("does-not-exist", workspace_root=tmp_path)
+
+
+def test_training_config_rejects_unsafe_paths_and_malformed_values(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _patch_workspace(monkeypatch, tmp_path)
+    dataset = _write_synthetic_dataset(tmp_path / "samples.jsonl")
+    config_file = tmp_path / "training.toml"
+
+    # PowerShell UTF-8 (BOM) config files remain readable.
+    config_file.write_bytes(
+        b"\xef\xbb\xbf"
+        + (
+            f'dataset = "{dataset.as_posix()}"\noutput_dir = "artifacts/models"\nseed = 5\n'
+        ).encode()
+    )
+    assert msh_main(["train", "run", "--config", str(config_file), "--run-id", "bom-run"]) == 0
+    assert "Run ID: bom-run" in capsys.readouterr().out
+
+    invalid_bodies = (
+        "dataset = 5\n",
+        "gestures = 5\n",
+        "seed = [1]\n",
+        'activate = "yes"\n',
+        'training = "not-a-table"\n',
+        'validation_fraction = "0.2"\n',
+    )
+    for body in invalid_bodies:
+        config_file.write_text(body, encoding="utf-8")
+        assert msh_main(["train", "run", "--config", str(config_file)]) == 1
+        captured = capsys.readouterr()
+        assert "Error:" in captured.err
+
+    outside_config = tmp_path.parent / "outside_training.toml"
+    outside_config.write_text(
+        f'dataset = "{dataset.as_posix()}"\noutput_dir = "artifacts/models"\n',
+        encoding="utf-8",
+    )
+    try:
+        assert msh_main(["train", "run", "--config", str(outside_config)]) == 1
+        assert "must stay inside workspace" in capsys.readouterr().err
+    finally:
+        outside_config.unlink(missing_ok=True)
+
+
+def test_evaluate_and_compare_harden_paths_reports_and_boms(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _patch_workspace(monkeypatch, tmp_path)
+    dataset = _write_synthetic_dataset(tmp_path / "samples.jsonl")
+    run = run_training(
+        dataset=dataset,
+        output_dir=Path("artifacts/custom_models"),
+        run_id="custom-run",
+        seed=3,
+        activate=True,
+        workspace_root=tmp_path,
+    )
+
+    # Active model lookup honors a custom models directory.
+    assert (
+        msh_main(
+            [
+                "train",
+                "evaluate",
+                "--dataset",
+                str(dataset),
+                "--models-dir",
+                "artifacts/custom_models",
+            ]
+        )
+        == 0
+    )
+    assert "Accuracy: 1.000" in capsys.readouterr().out
+
+    eval_report = Path("artifacts/custom_eval.json")
+    assert (
+        msh_main(
+            [
+                "train",
+                "evaluate",
+                "--model",
+                str(run.model_path),
+                "--dataset",
+                str(dataset),
+                "--report",
+                str(eval_report),
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    saved = json.loads((tmp_path / eval_report).read_text(encoding="utf-8"))
+    assert saved["model_path"] == run.model_path.relative_to(tmp_path).as_posix()
+    assert saved["dataset"] == dataset.relative_to(tmp_path).as_posix()
+
+    outside_dataset = tmp_path.parent / "outside_samples.jsonl"
+    assert (
+        msh_main(
+            [
+                "train",
+                "evaluate",
+                "--model",
+                str(run.model_path),
+                "--dataset",
+                str(outside_dataset),
+            ]
+        )
+        == 1
+    )
+    assert "must stay inside workspace" in capsys.readouterr().err
+
+    bad_report = tmp_path / "artifacts" / "bad_report.json"
+    bad_report.parent.mkdir(parents=True, exist_ok=True)
+    bad_report.write_text("{not json", encoding="utf-8")
+    assert msh_main(["train", "compare", str(bad_report), str(run.report_path)]) == 1
+    assert "Invalid report JSON" in capsys.readouterr().err
+
+    bad_metrics = tmp_path / "artifacts" / "bad_metrics.json"
+    bad_metrics.write_text('{"classifier": []}', encoding="utf-8")
+    assert msh_main(["train", "compare", str(bad_metrics), str(run.report_path)]) == 1
+    assert "Missing classifier metrics" in capsys.readouterr().err
+
+    outside_report = tmp_path.parent / "outside_report.json"
+    assert msh_main(["train", "compare", str(run.report_path), str(outside_report)]) == 1
+    assert "must stay inside workspace" in capsys.readouterr().err
+
+    bom_report = tmp_path / "artifacts" / "bom_report.json"
+    bom_report.write_bytes(b"\xef\xbb\xbf" + run.report_path.read_bytes())
+    assert msh_main(["train", "compare", str(bom_report), str(run.report_path)]) == 0
+    assert "Best Macro F1:" in capsys.readouterr().out
+
+
+def test_model_management_tolerates_malformed_reports_and_boms(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _patch_workspace(monkeypatch, tmp_path)
+    dataset = _write_synthetic_dataset(tmp_path / "samples.jsonl")
+    run = run_training(dataset=dataset, run_id="bom-run", workspace_root=tmp_path)
+
+    # BOM-encoded classifier JSON and report JSON stay readable.
+    run.model_path.write_bytes(b"\xef\xbb\xbf" + run.model_path.read_bytes())
+    loaded = ChordClassifier.load(run.model_path)
+    assert set(loaded.labels) == set(run.report["labels"])
+    run.report_path.write_bytes(b"\xef\xbb\xbf" + run.report_path.read_bytes())
+
+    bad_dir = tmp_path / "artifacts" / "models" / "bad-run"
+    bad_dir.mkdir(parents=True)
+    (bad_dir / "classifier.json").write_bytes(run.model_path.read_bytes())
+    (bad_dir / "report.json").write_text("[]", encoding="utf-8")
+
+    entries = {entry.run_id: entry for entry in list_models(workspace_root=tmp_path)}
+    assert entries["bom-run"].accuracy == pytest.approx(1.0)
+    assert entries["bad-run"].accuracy is None
+
+    assert msh_main(["model", "activate", "bom-run"]) == 0
+    capsys.readouterr()
+    active_file = tmp_path / "artifacts" / "models" / "active.json"
+    active_file.write_bytes(b"\xef\xbb\xbf" + active_file.read_bytes())
+    assert msh_main(["model", "list"]) == 0
+    list_out = capsys.readouterr().out
+    assert "*       bom-run" in list_out
+    assert "bad-run" in list_out
+
+    active_file.write_text('{"model_path": 5}', encoding="utf-8")
+    with pytest.raises(ValueError, match="Invalid active model pointer"):
+        list_models(workspace_root=tmp_path)
