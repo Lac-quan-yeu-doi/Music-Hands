@@ -6,11 +6,11 @@ import argparse
 import sys
 from collections.abc import Sequence
 
+from music_hands.tasks import audio, device, interface, testing
 from music_hands.tasks.data import collect, inspect, preprocess, validate
 from music_hands.tasks.mapping import show as mapping_show
 from music_hands.tasks.mapping import validate as mapping_validate
 from music_hands.tasks.model import manage as model_manage
-from music_hands.tasks.testing import mapping as test_mapping
 from music_hands.tasks.training import compare as train_compare
 from music_hands.tasks.training import evaluate as train_evaluate
 from music_hands.tasks.training import pipeline as train_pipeline
@@ -69,14 +69,29 @@ def build_parser() -> argparse.ArgumentParser:
         )
     )
 
+    device_parser = groups.add_parser(
+        "device",
+        help="Discover and configure cameras, audio devices, and MIDI ports",
+    )
+    device.configure(device_parser)
+
+    audio_parser = groups.add_parser(
+        "audio",
+        help="List virtual instruments and configure local audio synthesis",
+    )
+    audio.configure(audio_parser)
+
+    interface_parser = groups.add_parser(
+        "interface",
+        help="Configure external MIDI and instrument interface connections",
+    )
+    interface.configure(interface_parser)
+
     test_parser = groups.add_parser(
         "test",
-        help="Run functional checks on components and mappings",
+        help="Run functional checks on components, audio, interfaces, and mappings",
     )
-    test_commands = test_parser.add_subparsers(dest="test_command", required=True)
-    test_mapping.configure(
-        test_commands.add_parser("mapping", help="Verify chord resolution from pose pairs")
-    )
+    testing.configure(test_parser)
 
     return parser
 
