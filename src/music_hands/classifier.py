@@ -70,7 +70,7 @@ class ChordClassifier:
     @classmethod
     def load(cls, path: Path) -> "ChordClassifier":
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
+            payload = json.loads(path.read_text(encoding="utf-8-sig"))
             if not isinstance(payload, dict) or not isinstance(payload["labels"], list):
                 raise ValueError("Expected classifier JSON object with a labels list")
             labels = tuple(payload["labels"])
