@@ -77,16 +77,24 @@ class TwoHandMapping:
     def resolve(self, left_pose: str | None, right_pose: str | None) -> Chord | None:
         """Resolve a left/right pose pair to a Chord, or None for silence."""
         if (
+            left_pose is not None
+            and left_pose != self.neutral_pose
+            and left_pose not in self.left_families
+        ):
+            raise ValueError(f"Unknown left-hand pose: {left_pose!r}")
+        if (
+            right_pose is not None
+            and right_pose != self.neutral_pose
+            and right_pose not in self.right_variations
+        ):
+            raise ValueError(f"Unknown right-hand pose: {right_pose!r}")
+        if (
             left_pose is None
             or right_pose is None
             or left_pose == self.neutral_pose
             or right_pose == self.neutral_pose
         ):
             return None
-        if left_pose not in self.left_families:
-            raise ValueError(f"Unknown left-hand pose: {left_pose!r}")
-        if right_pose not in self.right_variations:
-            raise ValueError(f"Unknown right-hand pose: {right_pose!r}")
 
         root = self.left_families[left_pose]
         variation = self.right_variations[right_pose]
