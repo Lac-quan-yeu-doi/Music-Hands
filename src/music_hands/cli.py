@@ -1,26 +1,64 @@
 """Music Hands command-line entry point."""
 
+from __future__ import annotations
+
 import argparse
+import sys
 from collections.abc import Sequence
 
-from music_hands.tasks.data import collect, inspect
+from music_hands.tasks.data import collect, inspect, preprocess, validate
 
 
-def main(argv: Sequence[str] | None = None) -> None:
+def build_parser() -> argparse.ArgumentParser:
+    """Build the top-level `msh` argument parser and register task subcommands."""
     parser = argparse.ArgumentParser(prog="msh", description=__doc__)
     groups = parser.add_subparsers(dest="group", required=True)
+
     data = groups.add_parser("data", help="Collect and prepare gesture data")
-    commands = data.add_subparsers(dest="command", required=True)
-    capture = commands.add_parser("collect", help="Capture labeled hand images and landmarks")
+    data_commands = data.add_subparsers(dest="command", required=True)
+
+    capture = data_commands.add_parser("collect", help="Capture labeled hand images and landmarks")
     collect.configure(capture)
-    viewer = commands.add_parser("inspect", help="Browse and summarize recorded dataset images")
+
+    viewer = data_commands.add_parser(
+        "inspect", help="Browse and summarize recorded dataset images"
+    )
     inspect.configure(viewer)
+
+    validator = data_commands.add_parser(
+        "validate", help="Validate dataset schema, landmarks, images, and class balance"
+    )
+    validate.configure(validator)
+
+    preprocessor = data_commands.add_parser(
+        "preprocess", help="Extract normalized features and split takes for training"
+    )
+    preprocess.configure(preprocessor)
+
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Parse CLI arguments and dispatch to the selected task handler."""
+    parser = build_parser()
     args = parser.parse_args(argv)
+    handler = getattr(args, "handler", None)
+    if handler is not None:
+        try:
+            return int(handler(args))
+        except (OSError, RuntimeError, ValueError) as error:
+            print(f"Error: {error}", file=sys.stderr)
+            return 1
+    runner = getattr(args, "run", None)
+    if runner is None:
+        parser.print_help()
+        return 2
     try:
-        args.run(args)
+        result = runner(args)
     except (OSError, RuntimeError, ValueError) as error:
         parser.exit(1, f"{error}\n")
+    return 0 if result is None else int(result)
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
