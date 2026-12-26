@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 
 from music_hands.chords import GESTURES_BY_LABEL, NO_CHORD
+from music_hands.core.workspace import workspace_output
 from music_hands.gestures import Gesture, Point, palm_scale
 
 FEATURE_PAIRS = tuple(combinations(range(21), 2))
@@ -56,6 +57,7 @@ class ChordClassifier:
         return Prediction(label, confidence)
 
     def save(self, path: Path) -> None:
+        path = workspace_output(path)
         payload = {
             "feature_version": FEATURE_VERSION,
             "labels": self.labels,
@@ -69,6 +71,8 @@ class ChordClassifier:
     def load(cls, path: Path) -> "ChordClassifier":
         try:
             payload = json.loads(path.read_text(encoding="utf-8-sig"))
+            if not isinstance(payload, dict) or not isinstance(payload["labels"], list):
+                raise ValueError("Expected classifier JSON object with a labels list")
             labels = tuple(payload["labels"])
             weights = np.asarray(payload["weights"], dtype=float)
             intercepts = np.asarray(payload["intercepts"], dtype=float)

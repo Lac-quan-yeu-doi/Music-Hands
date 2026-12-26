@@ -1,24 +1,48 @@
 """Unified `msh` command-line interface for Music Hands."""
 
+from __future__ import annotations
+
 import argparse
 import sys
 from collections.abc import Sequence
 
+from music_hands.tasks.data import collect, inspect, preprocess, validate
+from music_hands.tasks.mapping import show as mapping_show
+from music_hands.tasks.mapping import validate as mapping_validate
 from music_hands.tasks.model import manage as model_manage
+from music_hands.tasks.testing import mapping as test_mapping
 from music_hands.tasks.training import compare as train_compare
 from music_hands.tasks.training import evaluate as train_evaluate
 from music_hands.tasks.training import pipeline as train_pipeline
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Build the top-level `msh` argument parser and task subcommands."""
-    parser = argparse.ArgumentParser(
-        prog="msh",
-        description="Music Hands unified CLI for training and model management.",
-    )
-    subparsers = parser.add_subparsers(dest="group", required=True)
+    """Build the top-level `msh` argument parser and register task subcommands."""
+    parser = argparse.ArgumentParser(prog="msh", description=__doc__)
+    groups = parser.add_subparsers(dest="group", required=True)
 
-    train_parser = subparsers.add_parser("train", help="Train, evaluate, and compare models")
+    data = groups.add_parser("data", help="Collect and prepare gesture data")
+    data_commands = data.add_subparsers(dest="command", required=True)
+
+    capture = data_commands.add_parser("collect", help="Capture labeled hand images and landmarks")
+    collect.configure(capture)
+
+    viewer = data_commands.add_parser(
+        "inspect", help="Browse and summarize recorded dataset images"
+    )
+    inspect.configure(viewer)
+
+    validator = data_commands.add_parser(
+        "validate", help="Validate dataset schema, landmarks, images, and class balance"
+    )
+    validate.configure(validator)
+
+    preprocessor = data_commands.add_parser(
+        "preprocess", help="Extract normalized features and split takes for training"
+    )
+    preprocess.configure(preprocessor)
+
+    train_parser = groups.add_parser("train", help="Train, evaluate, and compare models")
     train_subparsers = train_parser.add_subparsers(dest="command", required=True)
     train_pipeline.configure(train_subparsers.add_parser("run", help="Execute a training run"))
     train_evaluate.configure(
@@ -28,25 +52,55 @@ def build_parser() -> argparse.ArgumentParser:
         train_subparsers.add_parser("compare", help="Compare two or more training runs")
     )
 
-    model_parser = subparsers.add_parser("model", help="List and activate trained models")
+    model_parser = groups.add_parser("model", help="List and activate trained models")
     model_manage.configure(model_parser)
+
+    mapping_parser = groups.add_parser(
+        "mapping",
+        help="Manage and validate gesture-to-chord mappings",
+    )
+    mapping_commands = mapping_parser.add_subparsers(dest="mapping_command", required=True)
+    mapping_show.configure(
+        mapping_commands.add_parser("show", help="Display the active two-hand chord mapping")
+    )
+    mapping_validate.configure(
+        mapping_commands.add_parser(
+            "validate", help="Validate a two-hand mapping configuration file"
+        )
+    )
+
+    test_parser = groups.add_parser(
+        "test",
+        help="Run functional checks on components and mappings",
+    )
+    test_commands = test_parser.add_subparsers(dest="test_command", required=True)
+    test_mapping.configure(
+        test_commands.add_parser("mapping", help="Verify chord resolution from pose pairs")
+    )
 
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """CLI entry point for `msh`."""
+    """Parse CLI arguments and dispatch to the selected task handler."""
     parser = build_parser()
-    args = parser.parse_args(list(argv) if argv is not None else None)
+    args = parser.parse_args(argv)
     handler = getattr(args, "handler", None)
-    if handler is None:
+    if handler is not None:
+        try:
+            return int(handler(args))
+        except (OSError, RuntimeError, TypeError, ValueError) as error:
+            print(f"Error: {error}", file=sys.stderr)
+            return 1
+    runner = getattr(args, "run", None)
+    if runner is None:
         parser.print_help()
         return 2
     try:
-        return int(handler(args))
+        result = runner(args)
     except (OSError, RuntimeError, TypeError, ValueError) as error:
-        print(f"Error: {error}", file=sys.stderr)
-        return 1
+        parser.exit(1, f"{error}\n")
+    return 0 if result is None else int(result)
 
 
 if __name__ == "__main__":

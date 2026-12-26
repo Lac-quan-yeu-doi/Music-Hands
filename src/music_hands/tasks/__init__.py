@@ -1,1 +1,1 @@
-"""Task workflow packages for the `msh` CLI."""
+"""Music Hands task groups."""
