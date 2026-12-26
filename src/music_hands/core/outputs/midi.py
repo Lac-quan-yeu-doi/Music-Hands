@@ -11,6 +11,8 @@ from music_hands.core.events import ChordChanged, ChordReleased, MusicalEvent, N
 
 
 def _validate_midi_byte(value: int, name: str, maximum: int = 127) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"MIDI {name} must be an integer in [0, {maximum}], got {value!r}")
     if not 0 <= value <= maximum:
         raise ValueError(f"MIDI {name} must be in [0, {maximum}], got {value}")
     return value
@@ -101,12 +103,16 @@ class MidiConfig:
 
     def validate(self) -> None:
         """Validate MIDI configuration parameters."""
+        if self.port_name is not None and not isinstance(self.port_name, str):
+            raise ValueError(f"MIDI port_name must be a string or null, got {self.port_name!r}")
         _validate_midi_byte(self.channel, "channel", maximum=15)
         _validate_midi_byte(self.velocity, "velocity", maximum=127)
         if self.velocity == 0:
             raise ValueError("MIDI default velocity must be at least 1")
-        if self.protocol not in ("midi",):
+        if not isinstance(self.protocol, str) or self.protocol not in ("midi",):
             raise ValueError(f"Unsupported interface protocol: {self.protocol!r}")
+        if not isinstance(self.dry_run, bool):
+            raise ValueError(f"MIDI dry_run must be true or false, got {self.dry_run!r}")
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize configuration to a JSON-compatible dictionary."""
@@ -115,12 +121,29 @@ class MidiConfig:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> MidiConfig:
         """Construct and validate a MidiConfig from a dictionary."""
+        if not isinstance(data, dict):
+            raise ValueError("Expected a MIDI config JSON object")
+        port_name = data.get("port_name")
+        if port_name is not None and not isinstance(port_name, str):
+            raise ValueError(f"port_name must be a string or null, got {port_name!r}")
+        channel = data.get("channel", 0)
+        if isinstance(channel, bool) or not isinstance(channel, int):
+            raise ValueError(f"channel must be an integer, got {channel!r}")
+        velocity = data.get("velocity", 100)
+        if isinstance(velocity, bool) or not isinstance(velocity, int):
+            raise ValueError(f"velocity must be an integer, got {velocity!r}")
+        protocol = data.get("protocol", "midi")
+        if not isinstance(protocol, str):
+            raise ValueError(f"protocol must be a string, got {protocol!r}")
+        dry_run = data.get("dry_run", False)
+        if not isinstance(dry_run, bool):
+            raise ValueError(f"dry_run must be true or false, got {dry_run!r}")
         config = cls(
-            port_name=data.get("port_name"),
-            channel=int(data.get("channel", 0)),
-            velocity=int(data.get("velocity", 100)),
-            protocol=str(data.get("protocol", "midi")),
-            dry_run=bool(data.get("dry_run", False)),
+            port_name=port_name,
+            channel=channel,
+            velocity=velocity,
+            protocol=protocol,
+            dry_run=dry_run,
         )
         config.validate()
         return config
@@ -135,7 +158,10 @@ class MidiConfig:
     @classmethod
     def load(cls, path: Path) -> MidiConfig:
         """Load and validate a MidiConfig from a JSON file."""
-        data = json.loads(path.read_text(encoding="utf-8"))
+        try:
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
+        except json.JSONDecodeError as error:
+            raise ValueError(f"Invalid MIDI config JSON: {path}") from error
         if not isinstance(data, dict):
             raise ValueError(f"Expected JSON object in {path}")
         return cls.from_dict(data)
@@ -153,58 +179,95 @@ class MidiOutputAdapter:
         self.config.validate()
         self.port: MidiPort = port or LoopbackMidiPort(name=self.config.port_name or "loopback")
         self.active_notes: set[int] = set()
+        self._note_channels: dict[int, int] = {}
+        self._last_channel: int | None = None
 
     def _send(self, message: bytes, sent: list[bytes]) -> None:
         self.port.send(message)
         sent.append(message)
 
+    def _resolve_channel(self, event_channel: int | None) -> int:
+        channel = self.config.channel if event_channel is None else event_channel
+        return _validate_midi_byte(channel, "channel", maximum=15)
+
+    def _note_channel(self, note: int, fallback: int) -> int:
+        return self._note_channels.get(note, fallback)
+
+    def _release_note(self, note: int, channel: int, sent: list[bytes]) -> None:
+        self._send(note_off_message(note, velocity=0, channel=channel), sent)
+        self.active_notes.discard(note)
+        self._note_channels.pop(note, None)
+
     def handle_event(self, event: MusicalEvent) -> list[bytes]:
         """Dispatch a musical event as MIDI messages, returning all sent messages."""
         sent: list[bytes] = []
         if isinstance(event, ChordChanged):
-            channel = event.channel if event.channel is not None else self.config.channel
+            channel = self._resolve_channel(event.channel)
             velocity = event.velocity if event.velocity else self.config.velocity
+            _validate_midi_byte(velocity, "velocity")
+            for note in event.midi_notes:
+                _validate_midi_byte(note, "note")
+            previous_channel = self._last_channel if self._last_channel is not None else channel
             for note in sorted(self.active_notes):
-                self._send(note_off_message(note, channel=channel), sent)
-            self.active_notes.clear()
+                self._release_note(note, self._note_channel(note, previous_channel), sent)
+            self._note_channels.clear()
             for note in event.midi_notes:
                 self._send(note_on_message(note, velocity=velocity, channel=channel), sent)
                 self.active_notes.add(note)
+                self._note_channels[note] = channel
+            self._last_channel = channel
             return sent
         if isinstance(event, ChordReleased):
-            channel = event.channel if event.channel is not None else self.config.channel
+            fallback = (
+                self._last_channel
+                if self._last_channel is not None
+                else self._resolve_channel(None)
+            )
+            if event.channel is not None:
+                fallback = self._resolve_channel(event.channel)
             to_release = (
                 sorted(n for n in event.midi_notes if n in self.active_notes)
                 if event.midi_notes
                 else sorted(self.active_notes)
             )
             for note in to_release:
-                self._send(note_off_message(note, channel=channel), sent)
-                self.active_notes.discard(note)
+                self._release_note(note, self._note_channel(note, fallback), sent)
             return sent
         if isinstance(event, NoteOn):
-            self._send(
-                note_on_message(event.midi_note, velocity=event.velocity, channel=event.channel),
-                sent,
-            )
+            channel = self._resolve_channel(event.channel)
+            message = note_on_message(event.midi_note, velocity=event.velocity, channel=channel)
+            self._send(message, sent)
             self.active_notes.add(event.midi_note)
+            self._note_channels[event.midi_note] = channel
+            self._last_channel = channel
             return sent
         if isinstance(event, NoteOff):
+            channel = self._resolve_channel(event.channel)
             self._send(
-                note_off_message(event.midi_note, velocity=event.velocity, channel=event.channel),
+                note_off_message(event.midi_note, velocity=event.velocity, channel=channel),
                 sent,
             )
             self.active_notes.discard(event.midi_note)
+            self._note_channels.pop(event.midi_note, None)
             return sent
         raise TypeError(f"Unsupported musical event: {type(event).__name__}")
 
     def release_all(self) -> list[bytes]:
         """Release all currently active notes and send All Notes Off."""
         sent: list[bytes] = []
+        fallback = self._last_channel if self._last_channel is not None else self.config.channel
+        channels: set[int] = set()
         for note in sorted(self.active_notes):
-            self._send(note_off_message(note, channel=self.config.channel), sent)
+            channel = self._note_channel(note, fallback)
+            self._release_note(note, channel, sent)
+            channels.add(channel)
         self.active_notes.clear()
-        self._send(all_notes_off_message(channel=self.config.channel), sent)
+        self._note_channels.clear()
+        if not channels:
+            channels.add(fallback)
+        for channel in sorted(channels):
+            self._send(all_notes_off_message(channel=channel), sent)
+        self._last_channel = None
         return sent
 
     def close(self) -> None:

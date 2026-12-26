@@ -354,3 +354,82 @@ def test_run_audio_and_interface_tests_directly(tmp_path: Path) -> None:
     assert iface_res.port_name == "DirectLoopback"
     assert iface_res.note_on_count == 12
     assert iface_res.note_off_count == 12
+
+
+def test_config_loading_accepts_bom_and_rejects_malformed_types(tmp_path: Path) -> None:
+    bom_audio = tmp_path / "bom_audio.json"
+    bom_audio.write_bytes(
+        b"\xef\xbb\xbf" + json.dumps({"instrument": "sine", "duration_ms": 50}).encode()
+    )
+    audio_cfg = AudioConfig.load(bom_audio)
+    assert audio_cfg.instrument == "sine"
+    assert audio_cfg.duration_ms == 50
+
+    bom_midi = tmp_path / "bom_midi.json"
+    bom_midi.write_bytes(
+        b"\xef\xbb\xbf" + json.dumps({"port_name": "BomPort", "channel": 3}).encode()
+    )
+    midi_cfg = MidiConfig.load(bom_midi)
+    assert midi_cfg.port_name == "BomPort"
+    assert midi_cfg.channel == 3
+
+    bad_audio_payloads = (
+        {"sample_rate": "44100"},
+        {"sample_rate": True},
+        {"volume": "0.5"},
+        {"duration_ms": None},
+        {"instrument": 5},
+        {"device": 12},
+    )
+    for index, payload in enumerate(bad_audio_payloads):
+        path = tmp_path / f"bad_audio_{index}.json"
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        with pytest.raises(ValueError):
+            AudioConfig.load(path)
+
+    bad_midi_payloads = (
+        {"channel": "2"},
+        {"channel": True},
+        {"velocity": "100"},
+        {"port_name": 123},
+        {"protocol": 7},
+        {"dry_run": "false"},
+    )
+    for index, payload in enumerate(bad_midi_payloads):
+        path = tmp_path / f"bad_midi_{index}.json"
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        with pytest.raises(ValueError):
+            MidiConfig.load(path)
+
+    malformed = tmp_path / "malformed.json"
+    malformed.write_text("{broken", encoding="utf-8")
+    with pytest.raises(ValueError, match="Invalid audio config JSON"):
+        AudioConfig.load(malformed)
+    with pytest.raises(ValueError, match="Invalid MIDI config JSON"):
+        MidiConfig.load(malformed)
+
+
+def test_midi_adapter_tracks_active_note_channels() -> None:
+    port = LoopbackMidiPort(name="channel-lifecycle")
+    adapter = MidiOutputAdapter(port=port, config=MidiConfig(channel=0))
+
+    adapter.handle_event(ChordChanged("C", ("C",), (60,), velocity=90, channel=5))
+    assert adapter.active_notes == {60}
+    released = adapter.release_all()
+    assert released == [note_off_message(60, channel=5), all_notes_off_message(5)]
+    assert port.sent_messages[-1] == all_notes_off_message(5)
+    assert adapter.active_notes == set()
+
+    adapter.handle_event(ChordChanged("C", ("C",), (60,), velocity=90, channel=2))
+    changed = adapter.handle_event(ChordChanged("G", ("G",), (67,), velocity=90, channel=3))
+    assert changed == [
+        note_off_message(60, channel=2),
+        note_on_message(67, velocity=90, channel=3),
+    ]
+
+    released = adapter.handle_event(ChordReleased(midi_notes=(67,)))
+    assert released == [note_off_message(67, channel=3)]
+
+    adapter.handle_event(ChordChanged("C", ("C",), (60,), channel=4))
+    released = adapter.handle_event(ChordReleased(midi_notes=(60,)))
+    assert released == [note_off_message(60, channel=4)]

@@ -67,6 +67,26 @@ BUILTIN_INSTRUMENTS: dict[str, InstrumentSpec] = {
 }
 
 
+def _require_int(value: object, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{name} must be an integer, got {value!r}")
+    return value
+
+
+def _require_number(value: object, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a number, got {value!r}")
+    return float(value)
+
+
+def _require_optional_str(value: object, name: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError(f"{name} must be a string or null, got {value!r}")
+    return value
+
+
 @dataclass(frozen=True)
 class AudioConfig:
     """Configuration for virtual instrument synthesis and local audio output."""
@@ -79,15 +99,19 @@ class AudioConfig:
 
     def validate(self) -> None:
         """Validate configuration parameters, raising ValueError on invalid values."""
-        if self.instrument not in BUILTIN_INSTRUMENTS:
+        if not isinstance(self.instrument, str) or self.instrument not in BUILTIN_INSTRUMENTS:
             available = ", ".join(sorted(BUILTIN_INSTRUMENTS))
             raise ValueError(f"Unknown instrument {self.instrument!r}. Available: {available}")
-        if self.sample_rate <= 0:
+        sample_rate = _require_int(self.sample_rate, "sample_rate")
+        if sample_rate <= 0:
             raise ValueError(f"sample_rate must be positive, got {self.sample_rate}")
-        if not 0.0 <= self.volume <= 1.0:
+        volume = _require_number(self.volume, "volume")
+        if not 0.0 <= volume <= 1.0:
             raise ValueError(f"volume must be in [0.0, 1.0], got {self.volume}")
-        if self.duration_ms <= 0:
+        duration_ms = _require_int(self.duration_ms, "duration_ms")
+        if duration_ms <= 0:
             raise ValueError(f"duration_ms must be positive, got {self.duration_ms}")
+        _require_optional_str(self.device, "device")
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize configuration to a JSON-compatible dictionary."""
@@ -96,12 +120,14 @@ class AudioConfig:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> AudioConfig:
         """Construct and validate an AudioConfig from a dictionary."""
+        if not isinstance(data, dict):
+            raise ValueError("Expected an audio config JSON object")
         config = cls(
-            instrument=str(data.get("instrument", "electric_piano")),
-            sample_rate=int(data.get("sample_rate", 44100)),
-            volume=float(data.get("volume", 0.5)),
-            duration_ms=int(data.get("duration_ms", 500)),
-            device=data.get("device"),
+            instrument=data.get("instrument", "electric_piano"),
+            sample_rate=_require_int(data.get("sample_rate", 44100), "sample_rate"),
+            volume=_require_number(data.get("volume", 0.5), "volume"),
+            duration_ms=_require_int(data.get("duration_ms", 500), "duration_ms"),
+            device=_require_optional_str(data.get("device"), "device"),
         )
         config.validate()
         return config
@@ -116,7 +142,10 @@ class AudioConfig:
     @classmethod
     def load(cls, path: Path) -> AudioConfig:
         """Load and validate an AudioConfig from a JSON file."""
-        data = json.loads(path.read_text(encoding="utf-8"))
+        try:
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
+        except json.JSONDecodeError as error:
+            raise ValueError(f"Invalid audio config JSON: {path}") from error
         if not isinstance(data, dict):
             raise ValueError(f"Expected JSON object in {path}")
         return cls.from_dict(data)
