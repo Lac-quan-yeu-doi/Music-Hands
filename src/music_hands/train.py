@@ -14,6 +14,7 @@ from sklearn.preprocessing import StandardScaler
 from music_hands.chords import CHORDS, LABELS, NO_CHORD
 from music_hands.classifier import ChordClassifier, extract_features
 from music_hands.collect import DEFAULT_DATASET, gesture_labels
+from music_hands.core.processed_dataset import FeatureSample, ProcessedDataset
 from music_hands.core.workspace import ARTIFACTS, WORKSPACE_ROOT, workspace_output
 from music_hands.dataset import Sample, load_samples, split_by_take
 from music_hands.gestures import recognize_pinch
@@ -23,16 +24,24 @@ DEFAULT_REPORT = ARTIFACTS / "chord_training_report.json"
 
 
 def fit_classifier(samples: Sequence[Sample], labels: Sequence[str] = LABELS) -> ChordClassifier:
-    features = [extract_features(sample.landmarks) for sample in samples]
-    if not features or any(feature is None for feature in features):
-        raise ValueError("Training data contains invalid hand landmarks")
-    if {sample.label for sample in samples} != set(labels):
+    features = []
+    for sample in samples:
+        vector = extract_features(sample.landmarks)
+        if vector is None:
+            raise ValueError("Training data contains invalid hand landmarks")
+        features.append(vector)
+    return _fit_features(features, [sample.label for sample in samples], labels)
+
+
+def _fit_features(
+    features: Sequence[Sequence[float]], labels: Sequence[str], classes: Sequence[str]
+) -> ChordClassifier:
+    if set(labels) != set(classes):
         raise ValueError("Training data must include every gesture and the none label")
     x = np.asarray(features)
-    y = [sample.label for sample in samples]
     scaler = StandardScaler().fit(x)
     estimator = LogisticRegression(max_iter=1000, class_weight="balanced")
-    estimator.fit(scaler.transform(x), y)
+    estimator.fit(scaler.transform(x), labels)
 
     # Fold feature scaling into the coefficients for portable JSON inference.
     weights = estimator.coef_ / scaler.scale_
@@ -73,21 +82,52 @@ def train_and_evaluate(
             gesture = recognize_pinch(sample.landmarks)
             baseline.append(CHORDS[gesture].name if gesture is not None else NO_CHORD)
         baseline_metrics = evaluate(labels, baseline, classes)
-    report = {
+    report = _split_report(training, validation, seed, validation_fraction) | {
         "labels": classes,
+        "min_confidence": min_confidence,
+        "classifier": evaluate(labels, learned, classes),
+        "geometry_baseline": baseline_metrics,
+    }
+    return classifier, report
+
+
+def train_processed(
+    dataset: ProcessedDataset, min_confidence: float
+) -> tuple[ChordClassifier, dict]:
+    """Fit using the preprocessing split and score its held-out feature vectors."""
+    training, validation = dataset.training, dataset.validation
+    classes = dataset.labels
+    classifier = _fit_features(
+        [sample.features for sample in training], [sample.label for sample in training], classes
+    )
+    predicted = [
+        classifier.predict_features(sample.features, min_confidence).label for sample in validation
+    ]
+    report = _split_report(training, validation, dataset.seed, dataset.validation_fraction) | {
+        "labels": classes,
+        "min_confidence": min_confidence,
+        "classifier": evaluate([sample.label for sample in validation], predicted, classes),
+        "geometry_baseline": None,
+    }
+    return classifier, report
+
+
+def _split_report(
+    training: Sequence[Sample | FeatureSample],
+    validation: Sequence[Sample | FeatureSample],
+    seed: int | None,
+    validation_fraction: float | None,
+) -> dict:
+    return {
         "seed": seed,
         "validation_fraction": validation_fraction,
-        "min_confidence": min_confidence,
         "training_samples": len(training),
         "validation_samples": len(validation),
         "training_takes": sorted({sample.take for sample in training}),
         "validation_takes": sorted({sample.take for sample in validation}),
         "training_label_counts": dict(Counter(sample.label for sample in training)),
-        "validation_label_counts": dict(Counter(labels)),
-        "classifier": evaluate(labels, learned, classes),
-        "geometry_baseline": baseline_metrics,
+        "validation_label_counts": dict(Counter(sample.label for sample in validation)),
     }
-    return classifier, report
 
 
 def main() -> None:
