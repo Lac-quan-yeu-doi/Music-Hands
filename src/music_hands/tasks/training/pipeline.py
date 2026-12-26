@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from music_hands.classifier import FEATURE_VERSION
 from music_hands.collect import gesture_labels
+from music_hands.core.processed_dataset import load_processed_dataset
 from music_hands.core.workspace import (
     DEFAULT_ARTIFACTS_DIR,
     DEFAULT_MODELS_DIR,
@@ -115,17 +116,22 @@ def run_training(
     if run_dir.exists() and any(run_dir.iterdir()):
         raise ValueError(f"Run directory already exists and is not empty: {run_dir}")
 
-    from music_hands.train import train_and_evaluate
+    from music_hands.train import train_and_evaluate, train_processed
 
     labels = gesture_labels(gestures)
-    samples = load_samples(resolved_dataset, labels)
-    classifier, base_report = train_and_evaluate(
-        samples,
-        validation_fraction=validation_fraction,
-        seed=seed,
-        min_confidence=min_confidence,
-        classes=labels,
-    )
+    processed = load_processed_dataset(resolved_dataset)
+    if processed is None:
+        classifier, base_report = train_and_evaluate(
+            load_samples(resolved_dataset, labels),
+            validation_fraction=validation_fraction,
+            seed=seed,
+            min_confidence=min_confidence,
+            classes=labels,
+        )
+    else:
+        if gestures is not None and set(labels) != set(processed.labels):
+            raise ValueError("Configured gestures must match the processed dataset labels")
+        classifier, base_report = train_processed(processed, min_confidence)
 
     model_path = resolve_workspace_path(run_dir / "classifier.json", root)
     report_path = resolve_workspace_path(run_dir / "report.json", root)
@@ -240,7 +246,7 @@ def configure(subparser: argparse.ArgumentParser) -> None:
     subparser.add_argument(
         "--dataset",
         type=Path,
-        help="Path to labeled landmark JSONL dataset (default: artifacts/gesture_samples.jsonl)",
+        help="Raw landmarks or a processed JSON/JSONL dataset (default: artifacts/gesture_samples.jsonl)",
     )
     subparser.add_argument(
         "--output-dir",
@@ -248,8 +254,10 @@ def configure(subparser: argparse.ArgumentParser) -> None:
         help="Output directory for versioned model runs (default: artifacts/models)",
     )
     subparser.add_argument("--run-id", help="Explicit run identifier (default: generated)")
-    subparser.add_argument("--validation-fraction", type=float, help="Validation split fraction")
-    subparser.add_argument("--seed", type=int, help="Random seed for take splitting")
+    subparser.add_argument(
+        "--validation-fraction", type=float, help="Raw dataset validation fraction"
+    )
+    subparser.add_argument("--seed", type=int, help="Raw dataset take split seed")
     subparser.add_argument("--min-confidence", type=float, help="Minimum prediction confidence")
     subparser.add_argument(
         "--gestures",
