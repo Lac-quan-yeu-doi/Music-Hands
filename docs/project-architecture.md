@@ -11,9 +11,9 @@ uses only the left-hand and right-hand shapes for musical selection. The
 dataset collector will display hand-shape guides to help record examples.
 
 This document describes the agreed target architecture. The current code
-supports single-hand recognition, manual collection, classifier training and
-chord display. The source reorganization, unified CLI, guided collector,
-two-hand runtime, audio engine and external interfaces await implementation.
+supports single-hand recognition, classifier training and chord display.
+Guided image collection is available as `msh data collect`. The other `msh`
+tasks, two-hand runtime, audio engine and external interfaces are planned.
 
 ## Architecture pattern
 
@@ -163,9 +163,10 @@ msh train run --config configs/training.toml
 msh play --output audio,midi
 ```
 
-These are planned command contracts. `music-hands`, `music-hands-collect` and
-`music-hands-train` are the current entry points until the new CLI is
-implemented.
+The first supported command is `msh data collect`. It currently accepts
+individual CLI options. The configuration files and remaining commands are
+planned. The existing `music-hands`, `music-hands-collect` and
+`music-hands-train` entry points still support the established workflows.
 
 ## Guided dataset collection
 
@@ -204,10 +205,10 @@ target, using the shared gesture mapping.
 5. Save the completed take, allow review or retry, and update progress.
 6. Advance to the next target and restore progress when a session resumes.
 
-The proposed default is a short automatic countdown, with manual confirmation,
-retry and skip controls. The detector checks hand presence and landmark
-quality. The requested pose and performer confirmation establish the training
-label. A previously trained classifier may provide feedback during review.
+Pressing Space starts a countdown when the requested hand is fully visible.
+After capture, the performer reviews the last crop and confirms or retries
+the take. The requested pose and performer confirmation establish the
+training label. See the [guided image collection instructions](gesture-training-guide.md#guided-image-collection).
 
 Vary the guide position, orientation and scale between independent takes to
 capture natural variation. The guide assists data collection. Musical
@@ -251,10 +252,10 @@ example, `count_2` maps to D on the left hand and Sus2 on the right hand.
 Keeping the captured labels independent of musical assignments permits
 remapping chords without recollecting the dataset.
 
-The labeling task supports take-level review, correction and rejection.
-Preserve raw captures and store review decisions separately so that processed
-datasets can be reproduced. The proposed storage default is landmarks, with
-an optional cropped reference image per take for visual review.
+The image collector saves one cropped PNG per sampled frame and a JSONL
+manifest per accepted take. A take is published after all files are written.
+The planned labeling task will preserve raw captures and store review
+decisions separately so processed datasets can be reproduced.
 
 ### Processing and artifacts
 
@@ -275,7 +276,7 @@ shared core. Training and validation partitions keep complete independent
 takes together. Report coverage by gesture and hand and reserve independent
 collection sessions for final evaluation when sufficient data is available.
 
-Generated data and models live in the existing sibling `artifacts/` directory.
+Generated data and models live in `artifacts/` inside the `code/` workspace.
 
 ```text
 artifacts/

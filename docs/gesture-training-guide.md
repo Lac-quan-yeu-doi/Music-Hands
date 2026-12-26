@@ -2,10 +2,70 @@
 
 This guide covers the full data collection, training, validation and live evaluation process for the initial five-label gesture classifier. Read the [mapping reference](chord-mapping.md) before recording data and the [recognition design](gesture-recognition-design.md) for the model architecture.
 
-The approved [guided dataset pipeline](project-architecture.md#guided-dataset-collection)
-describes the planned hand-shape placeholders, automatic target labeling,
-review, preprocessing and `msh` commands. The commands in this guide describe
-the currently implemented manual collection and training workflow.
+The [guided dataset pipeline](project-architecture.md#guided-dataset-collection)
+describes the broader workflow. Use guided collection for images and landmarks,
+or use the manual collector below for landmark-only datasets.
+
+## Guided image collection
+
+Run from the repository root after installing dependencies and the Hand
+Landmarker model. The default target is five takes of 30 images for each of the
+ten poses on each hand.
+
+```powershell
+uv run msh data collect
+```
+
+For a short trial, capture three images of the left-hand D pose.
+
+```powershell
+uv run msh data collect --hand left --pose count_2 --takes 1 --samples 3
+```
+
+1. Hold the requested hand in the camera and match the translucent hand
+   silhouette. The landmarks turn green and the status reads
+   `Ready - press Space` when the hand can be sampled. Otherwise the status
+   explains what to fix, such as showing the other hand, keeping only one hand
+   in view or moving the whole hand inside the frame.
+2. Press Space when ready. The collector counts down for one second and samples
+   valid frames at least 100 ms apart. It pauses when the requested hand is
+   absent, cropped, too small or accompanied by another detected hand. Space
+   shows the reason it cannot start when the hand is not ready. Press `M`
+   before capture (or pass `--mirror-input`) if your webcam already mirrors
+   its raw video feed and left/right detection appears swapped.
+3. Inspect the recorded frames in the live side panel and the multi-frame
+   review contact sheet. Press Enter to save the take or R to retry.
+4. Use N before capture to skip a target for this session. Q or Esc quits
+   without saving an unfinished or unconfirmed take.
+5. Browse all saved takes and recorded hand images at any time with:
+
+```powershell
+uv run msh data inspect
+```
+
+By default, the collector saves to `artifacts/datasets/chord-poses/` and
+prints the resolved directory at startup. Takes appear there only after you
+confirm them with Enter.
+Each accepted take contains numbered PNG hand crops and a `samples.jsonl`
+manifest with the pose label, anatomical hand, take and session identifiers,
+timestamps and world landmarks. The visible guide, landmarks and status text
+stay out of saved images. Captures use a mirrored preview and matching crop.
+MediaPipe detects handedness on the unmirrored camera frame, so the requested
+hand matches your anatomical hand. Hand
+labels and landmark metadata come from the requested pose and the detected
+hand. See the [MediaPipe Hand Landmarker documentation](https://developers.google.com/edge/mediapipe/solutions/vision/hand_landmarker?tab=Python).
+
+Repeat the command with the same dataset and target counts to resume. Saved
+takes count toward the target for each hand and pose. Use `--dataset` to select
+a separate collection, or increase `--takes` to add examples to an existing one.
+Use `--camera` or `--model` if your camera or model path differs.
+
+The existing landmark trainer accepts the guided dataset directory directly
+once all ten pose labels have enough independent takes.
+
+```powershell
+uv run music-hands-train --dataset artifacts/datasets/chord-poses --output artifacts/chord_poses_classifier.json --report artifacts/chord_poses_report.json --gestures count_1 count_2 count_3 count_4 count_5 pinch_index pinch_middle pinch_ring pinch_pinky
+```
 
 ## Collect your own gestures
 
@@ -43,7 +103,7 @@ class. The training report measures recognition of those gesture names.
 
 ### Assign chords after collection
 
-Create `../artifacts/gesture_mapping.json` using the collected gesture names as
+Create `artifacts/gesture_mapping.json` using the collected gesture names as
 keys. The following example assigns the four original chords to the collected
 gesture names.
 
@@ -64,7 +124,7 @@ always selects no chord.
 Run live recognition using the saved classifier and mapping.
 
 ```powershell
-.\.venv\Scripts\music-hands.exe --classifier ../artifacts/chord_classifier.json --mapping ../artifacts/gesture_mapping.json
+.\.venv\Scripts\music-hands.exe --classifier artifacts/chord_classifier.json --mapping artifacts/gesture_mapping.json
 ```
 
 Edit the mapping and restart the application whenever you want to change a
@@ -133,7 +193,7 @@ Keep the label consistent within a take. Do not switch chords during an active c
 
 ### Dataset format
 
-Completed takes are appended to `../artifacts/gesture_samples.jsonl`. Each line contains a sample with the following fields.
+Completed takes are appended to `artifacts/gesture_samples.jsonl`. Each line contains a sample with the following fields.
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -147,6 +207,21 @@ Use `--samples-per-take` to change the number of frames per take and `--dataset`
 
 ## 3. Train and validate
 
+To train on the saved split from preprocessing, pass its JSON or JSONL
+output to `msh train run`.
+
+```powershell
+uv run msh data preprocess artifacts/gesture_samples.jsonl --output artifacts/processed/dataset.json
+uv run msh train run --dataset artifacts/processed/dataset.json --run-id first-run
+uv run msh model activate first-run
+```
+
+For a custom pose vocabulary, pass the same `--gestures` names used in
+collection to preprocessing. The trainer reads the labels and split from
+the processed data. Set `--seed` and `--validation-fraction` in the
+preprocessing step to change the split. Training reports classifier metrics
+for the held-out takes. Geometry baseline metrics require raw landmarks.
+
 After collecting examples for every class, run the trainer.
 
 ```powershell
@@ -155,13 +230,13 @@ After collecting examples for every class, run the trainer.
 
 For a repeatable first run, the default settings use a validation fraction of `0.2`, split seed `42` and confidence threshold `0.65`. Entire capture takes stay in a single split, ensuring adjacent frames of a take are kept together. With ten takes per label, approximately eight per label will be used for training and two for validation.
 
-The training command reports learned-classifier macro F1 and geometry-baseline macro F1. It writes the following files outside the Git repository.
+The training command reports learned-classifier macro F1 and geometry-baseline macro F1. It writes the following files under the ignored `artifacts/` directory in `code/`.
 
 | Artifact | Purpose |
 | --- | --- |
-| `../artifacts/gesture_samples.jsonl` | Original labeled samples |
-| `../artifacts/chord_classifier.json` | Trained classifier, label order and feature version |
-| `../artifacts/chord_training_report.json` | Split details, class counts and evaluation metrics |
+| `artifacts/gesture_samples.jsonl` | Original labeled samples |
+| `artifacts/chord_classifier.json` | Trained classifier, label order and feature version |
+| `artifacts/chord_training_report.json` | Split details, class counts and evaluation metrics |
 
 For experiments, `--dataset`, `--output` and `--report` allow different paths. `--validation-fraction` controls the held-out fraction. `--seed` controls reproducibility of the take split. Rerunning the command with default paths overwrites the previous classifier and report while preserving the original dataset.
 
@@ -184,7 +259,7 @@ Pay particular attention to chord-to-chord mistakes and `none` samples incorrect
 Launch the application with the trained classifier.
 
 ```powershell
-.\.venv\Scripts\music-hands.exe --classifier ../artifacts/chord_classifier.json
+.\.venv\Scripts\music-hands.exe --classifier artifacts/chord_classifier.json
 ```
 
 Try all four chords separately and in the sequence `C`, `G`, `Am`, `F`. Observe the chord and confidence shown in the camera preview. Release the pinch, hold a neutral pose, make quick transitions and briefly move the hand out of the camera view. Verify the mapping, note output and that the active chord returns to `None` as appropriate.
