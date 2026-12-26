@@ -48,6 +48,12 @@ class ChordClassifier:
         features = extract_features(landmarks)
         if features is None:
             return Prediction(NO_CHORD, 0.0)
+        return self.predict_features(features, min_confidence)
+
+    def predict_features(
+        self, features: Sequence[float], min_confidence: float = 0.65
+    ) -> Prediction:
+        """Predict from a validated feature vector."""
         scores = self.weights @ np.asarray(features) + self.intercepts
         probabilities = np.exp(scores - scores.max())
         probabilities /= probabilities.sum()
@@ -70,7 +76,7 @@ class ChordClassifier:
     @classmethod
     def load(cls, path: Path) -> "ChordClassifier":
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
+            payload = json.loads(path.read_text(encoding="utf-8-sig"))
             if not isinstance(payload, dict) or not isinstance(payload["labels"], list):
                 raise ValueError("Expected classifier JSON object with a labels list")
             labels = tuple(payload["labels"])

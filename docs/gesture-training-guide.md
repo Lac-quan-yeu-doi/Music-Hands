@@ -207,6 +207,21 @@ Use `--samples-per-take` to change the number of frames per take and `--dataset`
 
 ## 3. Train and validate
 
+To train on the saved split from preprocessing, pass its JSON or JSONL
+output to `msh train run`.
+
+```powershell
+uv run msh data preprocess artifacts/gesture_samples.jsonl --output artifacts/processed/dataset.json
+uv run msh train run --dataset artifacts/processed/dataset.json --run-id first-run
+uv run msh model activate first-run
+```
+
+For a custom pose vocabulary, pass the same `--gestures` names used in
+collection to preprocessing. The trainer reads the labels and split from
+the processed data. Set `--seed` and `--validation-fraction` in the
+preprocessing step to change the split. Training reports classifier metrics
+for the held-out takes. Geometry baseline metrics require raw landmarks.
+
 After collecting examples for every class, run the trainer.
 
 ```powershell
