@@ -26,5 +26,4 @@ Prefer small, focused conventional commits, such as
 `feat: recognize fingertip gestures` or `fix: handle lost hand tracking`.
 
 Keep model binaries, virtual environments and caches out of version control.
-Save generated chat artifacts in the sibling `../artifacts/` directory outside
-the Git repository.
+Keep generated artifacts in the ignored `artifacts/` directory inside `code/`.

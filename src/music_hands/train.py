@@ -14,11 +14,12 @@ from sklearn.preprocessing import StandardScaler
 from music_hands.chords import CHORDS, LABELS, NO_CHORD
 from music_hands.classifier import ChordClassifier, extract_features
 from music_hands.collect import DEFAULT_DATASET, gesture_labels
+from music_hands.core.workspace import ARTIFACTS, WORKSPACE_ROOT, workspace_output
 from music_hands.dataset import Sample, load_samples, split_by_take
 from music_hands.gestures import recognize_pinch
 
-DEFAULT_CLASSIFIER = Path("../artifacts/chord_classifier.json")
-DEFAULT_REPORT = Path("../artifacts/chord_training_report.json")
+DEFAULT_CLASSIFIER = ARTIFACTS / "chord_classifier.json"
+DEFAULT_REPORT = ARTIFACTS / "chord_training_report.json"
 
 
 def fit_classifier(samples: Sequence[Sample], labels: Sequence[str] = LABELS) -> ChordClassifier:
@@ -103,9 +104,17 @@ def main() -> None:
     args = parser.parse_args()
     if not 0 < args.min_confidence <= 1:
         parser.error("--min-confidence must be greater than 0 and at most 1")
-    if len({path.resolve() for path in (args.dataset, args.output, args.report)}) != 3:
-        parser.error("Dataset, classifier and report paths must be different")
+    if not 0 < args.validation_fraction < 1:
+        parser.error("--validation-fraction must be greater than 0 and less than 1")
     try:
+        if not args.dataset.exists() and not args.dataset.is_absolute():
+            candidate = WORKSPACE_ROOT / args.dataset
+            if candidate.exists():
+                args.dataset = candidate
+        args.output = workspace_output(args.output)
+        args.report = workspace_output(args.report)
+        if len({args.dataset.resolve(), args.output, args.report}) != 3:
+            parser.error("Dataset, classifier and report paths must be different")
         labels = gesture_labels(args.gestures)
         classifier, report = train_and_evaluate(
             load_samples(args.dataset, labels),
