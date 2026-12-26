@@ -138,6 +138,67 @@ def test_train_run_cli_with_toml_config_and_activate(
     assert active_payload["run_id"] == "cfg-run"
 
 
+@pytest.mark.parametrize("extension", ["json", "jsonl"])
+def test_train_run_consumes_preprocessed_cli_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extension: str
+) -> None:
+    _patch_workspace(monkeypatch, tmp_path)
+    labels = ("count_1", "count_2", NO_CHORD)
+    raw = tmp_path / "raw.jsonl"
+    for label, reference in zip(labels, ("C", "F", NO_CHORD), strict=True):
+        for take in range(4):
+            append_take(raw, label, f"{label}-{take}", [_pose(reference, take * 0.01)], labels)
+    output = tmp_path / f"processed.{extension}"
+    assert (
+        msh_main(
+            [
+                "data",
+                "preprocess",
+                str(raw),
+                "--output",
+                str(output),
+                "--gestures",
+                *labels[:-1],
+                "--validation-fraction",
+                "0.5",
+                "--seed",
+                "19",
+            ]
+        )
+        == 0
+    )
+    if extension == "json":
+        processed = json.loads(output.read_text(encoding="utf-8"))
+        held_out = set(processed["val_takes"])
+    else:
+        rows = [json.loads(line) for line in output.read_text(encoding="utf-8").splitlines()]
+        held_out = {row["take"] for row in rows if row["split"] == "val"}
+    assert len(held_out) == 6
+    assert msh_main(["train", "run", "--dataset", str(output), "--run-id", "processed"]) == 0
+    assert msh_main(["model", "activate", "processed"]) == 0
+    models = tmp_path / "artifacts/models"
+    report = json.loads((models / "processed/report.json").read_text(encoding="utf-8"))
+    assert set(report["validation_takes"]) == held_out
+    assert set(report["training_takes"]).isdisjoint(held_out)
+    assert report["geometry_baseline"] is None
+    model = ChordClassifier.load(models / "processed/classifier.json")
+    assert model.predict(_pose("C")).label == "count_1"
+    assert json.loads((models / "active.json").read_text(encoding="utf-8"))["run_id"] == "processed"
+
+    if extension == "json":
+        validation_row = processed["val"][0]
+        validation_row["take"] = next(
+            row["take"] for row in processed["train"] if row["label"] == validation_row["label"]
+        )
+        output.write_text(json.dumps(processed), encoding="utf-8")
+        with pytest.raises(ValueError, match="takes must be disjoint"):
+            run_training(output, run_id="overlap", workspace_root=tmp_path)
+        processed["feature_version"] = "incompatible"
+        output.write_text(json.dumps(processed), encoding="utf-8")
+        with pytest.raises(ValueError, match="feature version"):
+            run_training(output, run_id="bad-version", workspace_root=tmp_path)
+
+
 def test_train_evaluate_cli_prints_metrics_and_writes_report(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
