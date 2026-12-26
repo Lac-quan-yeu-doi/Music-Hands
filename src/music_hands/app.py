@@ -12,9 +12,24 @@ from music_hands.chords import (
     load_mapping,
 )
 from music_hands.classifier import ChordClassifier
+from music_hands.core.workspace import WORKSPACE_ROOT
 from music_hands.gestures import GestureStabilizer, recognize_pinch
 
 WINDOW = "Music Hands - Chord Recognition"
+
+
+def format_legend_lines(
+    labels: tuple[str, ...], mapping: dict[str, Chord], per_line: int = 4
+) -> tuple[str, ...]:
+    """Wrap gesture-to-chord legend entries so 9-pose mappings fit standard frames."""
+    items = [
+        f"{label}: {mapping[label].name if label in mapping else 'unmapped'}"
+        for label in labels
+        if label != NO_CHORD
+    ]
+    return tuple(
+        "  |  ".join(items[index : index + per_line]) for index in range(0, len(items), per_line)
+    )
 
 
 def run(
@@ -25,6 +40,8 @@ def run(
     classifier: ChordClassifier | None = None,
     min_confidence: float = 0.65,
     mapping: dict[str, Chord] | None = None,
+    *,
+    mirror_input: bool = False,
 ) -> None:
     from music_hands.camera import open_hand_camera, show_frame
 
@@ -32,12 +49,9 @@ def run(
     stabilizer = GestureStabilizer[str](stable_ms)
     previous_label: str | None = None
     labels = classifier.labels if classifier else tuple(DEFAULT_MAPPING)
-    legend = "  |  ".join(
-        f"{label}: {mapping[label].name if label in mapping else 'unmapped'}"
-        for label in labels
-        if label != NO_CHORD
-    )
-    with open_hand_camera(camera_index, model) as frames:
+    legend_lines = format_legend_lines(labels, mapping)
+    camera_kwargs = {"mirror_input": True} if mirror_input else {}
+    with open_hand_camera(camera_index, model, **camera_kwargs) as frames:
         for frame in frames:
             mode = "Learned classifier" if classifier else "Geometry baseline"
             if frame.points:
@@ -65,10 +79,13 @@ def run(
                 f"{status} | {mode}",
                 f"Gesture: {gesture_text}",
                 f"Chord: {chord_text}",
-                legend,
+                *legend_lines,
                 "Q / Esc: quit",
             )
-            if show_frame(WINDOW, frame.image, lines) in (None, ord("q"), 27):
+            key = show_frame(WINDOW, frame.image, lines)
+            if key is not None and ord("A") <= key <= ord("Z"):
+                key += 32
+            if key in (None, ord("q"), 27):
                 break
 
 
@@ -81,6 +98,11 @@ def main() -> None:
     parser.add_argument("--min-confidence", type=float, default=0.65)
     parser.add_argument("--pinch-threshold", type=float, default=0.25)
     parser.add_argument("--stable-ms", type=int, default=120)
+    parser.add_argument(
+        "--mirror-input",
+        action="store_true",
+        help="Use if your webcam already mirrors the raw video feed",
+    )
     args = parser.parse_args()
     if not 0 < args.pinch_threshold <= 1:
         parser.error("--pinch-threshold must be greater than 0 and at most 1")
@@ -88,6 +110,10 @@ def main() -> None:
         parser.error("--min-confidence must be greater than 0 and at most 1")
     if args.stable_ms < 0:
         parser.error("--stable-ms must be nonnegative")
+    if not args.model.is_file() and not args.model.is_absolute():
+        candidate = WORKSPACE_ROOT / args.model
+        if candidate.is_file():
+            args.model = candidate
     if not args.model.is_file():
         parser.error(f"Model not found: {args.model}. See README.md for setup instructions.")
     try:
@@ -105,6 +131,7 @@ def main() -> None:
             classifier,
             args.min_confidence,
             mapping,
+            mirror_input=args.mirror_input,
         )
     except (OSError, RuntimeError, ValueError) as error:
         parser.exit(1, f"{error}\n")

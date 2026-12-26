@@ -1,1 +1,1 @@
-"""Shared core models, events, workspace helpers, and output adapters."""
+"""Shared core modules for Music Hands."""
