@@ -12,8 +12,9 @@ dataset collector will display hand-shape guides to help record examples.
 
 This document describes the agreed target architecture. The current code
 supports single-hand recognition, classifier training and chord display.
-Guided image collection is available as `msh data collect`. The other `msh`
-tasks, two-hand runtime, audio engine and external interfaces are planned.
+Guided image collection is available as `msh data collect`. The `msh play`
+task connects the existing single-hand preview to a streaming audio output.
+Live two-hand recognition and MIDI performance remain planned.
 
 ## Architecture pattern
 

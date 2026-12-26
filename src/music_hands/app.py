@@ -1,6 +1,7 @@
 """Capture a live camera feed and display recognized chords."""
 
 import argparse
+from collections.abc import Callable
 from pathlib import Path
 
 from music_hands.chords import (
@@ -42,15 +43,19 @@ def run(
     mapping: dict[str, Chord] | None = None,
     *,
     mirror_input: bool = False,
+    on_chord: Callable[[Chord | None, int], None] | None = None,
 ) -> None:
     from music_hands.camera import open_hand_camera, show_frame
 
     mapping = DEFAULT_MAPPING if mapping is None else mapping
     stabilizer = GestureStabilizer[str](stable_ms)
     previous_label: str | None = None
+    previous_chord: Chord | None = None
     labels = classifier.labels if classifier else tuple(DEFAULT_MAPPING)
     legend_lines = format_legend_lines(labels, mapping)
     camera_kwargs = {"mirror_input": True} if mirror_input else {}
+    if on_chord is not None:
+        camera_kwargs["reject_multiple"] = True
     with open_hand_camera(camera_index, model, **camera_kwargs) as frames:
         for frame in frames:
             mode = "Learned classifier" if classifier else "Geometry baseline"
@@ -68,6 +73,9 @@ def run(
                 label = None
 
             chord = mapping.get(label) if label is not None else None
+            if on_chord is not None and chord != previous_chord:
+                on_chord(chord, frame.timestamp)
+                previous_chord = chord
             chord_text = f"{chord.name}  {' '.join(chord.notes)}" if chord else "None"
             gesture = GESTURES_BY_LABEL.get(label) if label is not None else None
             gesture_text = gesture.value if gesture else (label or "None")

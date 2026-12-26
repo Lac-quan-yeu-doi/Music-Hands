@@ -366,6 +366,7 @@ dependencies = [
     { name = "opencv-contrib-python" },
     { name = "scikit-learn", version = "1.9.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "scikit-learn", version = "1.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "sounddevice" },
 ]
 
 [package.dev-dependencies]
@@ -381,6 +382,7 @@ requires-dist = [
     { name = "numpy", specifier = ">=1.26,<3" },
     { name = "opencv-contrib-python", specifier = ">=4.8,<5" },
     { name = "scikit-learn", specifier = ">=1.5,<2" },
+    { name = "sounddevice", specifier = ">=0.5,<0.6" },
 ]
 
 [package.metadata.requires-dev]

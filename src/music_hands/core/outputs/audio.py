@@ -278,7 +278,14 @@ class SynthesizerAudioAdapter:
             return np.zeros(num_samples, dtype=np.float32)
 
         t = np.arange(num_samples, dtype=np.float32) / float(self.config.sample_rate)
-        mix = np.zeros(num_samples, dtype=np.float32)
+        envelope = _adsr_envelope(num_samples, self.config.sample_rate, self.spec)
+        vel_scale = max(0.0, min(1.0, velocity / 127.0))
+        pcm = self.render_harmonics(midi_notes, t) * envelope * vel_scale
+        return np.clip(pcm, -1.0, 1.0).astype(np.float32)
+
+    def render_harmonics(self, midi_notes: Sequence[int], t: np.ndarray) -> np.ndarray:
+        """Render instrument waveforms at the given times in seconds."""
+        mix = np.zeros(len(t), dtype=np.float32)
         detune_ratios = (
             (
                 1.0,
@@ -298,11 +305,8 @@ class SynthesizerAudioAdapter:
                         continue
                     mix += (harmonic_amp / len(detune_ratios)) * np.sin(2.0 * np.pi * freq * t)
 
-        envelope = _adsr_envelope(num_samples, self.config.sample_rate, self.spec)
         norm_factor = max(1.0, float(len(midi_notes)) * sum(amp for _, amp in self.spec.harmonics))
-        vel_scale = max(0.0, min(1.0, velocity / 127.0))
-        pcm = (mix / norm_factor) * envelope * self.config.volume * vel_scale
-        return np.clip(pcm, -1.0, 1.0).astype(np.float32)
+        return mix * (self.config.volume / norm_factor)
 
     def handle_event(self, event: MusicalEvent) -> np.ndarray | None:
         """Process a musical event, synthesize audio if applicable, and send to backend."""

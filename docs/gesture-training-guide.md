@@ -266,6 +266,18 @@ Try all four chords separately and in the sequence `C`, `G`, `Am`, `F`. Observe 
 
 Use a fresh capture session for an honest real-world check. Compare the same gestures in the geometry baseline by running the application without `--classifier`.
 
+For a live test with audio, activate your trained model and use the mapping
+for its pose labels. For the guided collection vocabulary, run:
+
+```powershell
+uv run msh play --mapping docs/chord-bank-c-major.json
+```
+
+Try a steady pose, a second pose, neutral, and then move your hand out of
+frame. The chord should sustain while held, change with the stable pose, and
+release on neutral or tracking loss. The selected instrument's release time
+controls the fade. Audio config duration applies to the separate audio test.
+
 The confidence decision threshold can be adjusted using `--min-confidence`, and the stabilization delay using `--stable-ms`. The model's class probability is an estimate of its confidence. Confirm actual behavior using the held-out data and live tests.
 
 ## 6. Refine the classifier
