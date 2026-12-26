@@ -11,6 +11,7 @@ from music_hands.tasks.data import collect, inspect, preprocess, validate
 from music_hands.tasks.mapping import show as mapping_show
 from music_hands.tasks.mapping import validate as mapping_validate
 from music_hands.tasks.model import manage as model_manage
+from music_hands.tasks.performance import play
 from music_hands.tasks.training import compare as train_compare
 from music_hands.tasks.training import evaluate as train_evaluate
 from music_hands.tasks.training import pipeline as train_pipeline
@@ -92,6 +93,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run functional checks on components, audio, interfaces, and mappings",
     )
     testing.configure(test_parser)
+
+    play.configure(groups.add_parser("play", help="Play chords from live hand recognition"))
 
     return parser
 

@@ -11,7 +11,8 @@ is the chord name and its three notes, with a live camera preview.
 Use one visible hand and keep the other fingertips separated. No chord is
 selected when the hand is absent or there is no stable pinch.
 
-Audio synthesis, performance controls and MIDI are future stages.
+With a trained classifier, `msh play` connects live single-hand recognition
+to a virtual instrument.
 
 The approved [two-hand chord design](docs/chord-mapping.md#two-hand-chord-instrument-approved-design)
 uses nine active poses on each hand to select 81 chords without relying on
@@ -44,6 +45,20 @@ uv run music-hands --camera 1 --pinch-threshold 0.25 --stable-ms 120
 ```
 
 `--model` accepts a different path to the Hand Landmarker model.
+
+### Play chords with the webcam
+
+Activate a trained model with `msh model activate` first. For a model trained
+on the guided collector's nine active poses, use the included chord bank.
+
+```powershell
+uv run msh play --mapping docs/chord-bank-c-major.json
+```
+
+Show one hand and hold a pose to sustain its chord. Relax into neutral or
+move your hand out of the frame to release it. Press Q or Esc to quit.
+Use `--classifier` to choose a different model file, or `--audio-config`
+to load instrument, volume and device settings from `msh audio configure`.
 
 ## Documentation
 

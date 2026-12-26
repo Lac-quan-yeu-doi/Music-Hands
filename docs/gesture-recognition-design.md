@@ -100,7 +100,11 @@ Further refinement uses additional representative examples and retraining. The M
 
 If the learned model assigns a class probability below the confidence threshold, the candidate is `none`. Geometry mode rejects zero and multiple simultaneous pinches. A gesture change, including the neutral state, must remain stable for the configured duration. During a short transition, the previously accepted chord remains active. Losing hand tracking clears the chord immediately.
 
-The runtime resolves accepted gestures into a chord name and a tuple containing the three pitch classes. The current interface displays the chord and prints changes to the console. Chord playback, voicing, octave selection and timing are future audio-engine responsibilities.
+The runtime resolves accepted gestures into a chord name and its three notes.
+The preview displays the chord and prints changes to the console.
+`msh play` also sends chord changes to a continuous audio stream. The stream
+sustains a stable chord until it changes, becomes neutral, or the hand is
+lost. Unqualified note names use octave 4.
 
 ## Current validation and limitations
 

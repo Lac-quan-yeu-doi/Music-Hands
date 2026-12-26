@@ -10,7 +10,10 @@ import pytest
 from music_hands.app import format_legend_lines, run
 from music_hands.chords import GESTURES_BY_LABEL, LABELS, NO_CHORD, load_mapping
 from music_hands.classifier import ChordClassifier, extract_features
+from music_hands.cli import main as msh_main
 from music_hands.collect import collect, gesture_labels
+from music_hands.core.events import ChordChanged, ChordReleased
+from music_hands.core.outputs.live_audio import LiveChordSynth
 from music_hands.dataset import Sample, append_take, load_samples, split_by_take
 from music_hands.gestures import FINGERTIPS, Point
 from music_hands.train import main as train_main
@@ -173,6 +176,91 @@ def test_live_recognition_uses_trained_classifier(
     output = capsys.readouterr().out
     assert "Chord: Am  A C E" in output
     assert "Chord: None" in output
+
+
+def test_msh_play_streams_live_classifier_chords(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, samples: list[Sample]
+) -> None:
+    classifier, _ = train_and_evaluate(samples)
+    classifier_path = tmp_path / "classifier.json"
+    classifier.save(classifier_path)
+    camera_model = tmp_path / "camera.task"
+    camera_model.touch()
+    frames = [
+        SimpleNamespace(points=points, image=None, timestamp=index * 100)
+        for index, points in enumerate(
+            (pose("C"), pose("C"), pose("Am"), pose(NO_CHORD), pose("Am"), (), pose("C"))
+        )
+    ]
+    events = []
+    blocks = []
+    closed = []
+    handle_event = LiveChordSynth.handle_event
+
+    def capture_event(synth, event):
+        events.append(event)
+        handle_event(synth, event)
+
+    monkeypatch.setattr(LiveChordSynth, "handle_event", capture_event)
+
+    @contextmanager
+    def fake_camera(_index, model, *, reject_multiple):
+        assert model == camera_model
+        assert reject_multiple
+        yield iter(frames)
+
+    @contextmanager
+    def output_stream(*, samplerate, channels, callback, **_):
+        assert samplerate == 44100
+        assert channels == 1
+        fake_sounddevice.callback = callback
+        try:
+            yield
+        finally:
+            closed.append(True)
+
+    def show_frame(*_):
+        for _ in range(2):
+            block = np.zeros((22050, 1), dtype=np.float32)
+            fake_sounddevice.callback(block, len(block), None, None)
+            blocks.append(block)
+        return ord("q") if len(blocks) == 2 * len(frames) else 255
+
+    fake_sounddevice = SimpleNamespace(OutputStream=output_stream, PortAudioError=OSError)
+    monkeypatch.setitem(sys.modules, "sounddevice", fake_sounddevice)
+    monkeypatch.setitem(
+        sys.modules,
+        "music_hands.camera",
+        SimpleNamespace(open_hand_camera=fake_camera, show_frame=show_frame),
+    )
+
+    assert (
+        msh_main(
+            [
+                "play",
+                "--model",
+                str(camera_model),
+                "--classifier",
+                str(classifier_path),
+                "--stable-ms",
+                "0",
+            ]
+        )
+        == 0
+    )
+    assert [(type(event), event.chord_name) for event in events] == [
+        (ChordChanged, "C"),
+        (ChordChanged, "Am"),
+        (ChordReleased, None),
+        (ChordChanged, "Am"),
+        (ChordReleased, None),
+        (ChordChanged, "C"),
+    ]
+    assert events[0].midi_notes == (60, 64, 67)
+    assert np.any(blocks[3])  # Same chord still audible after two seconds of output.
+    assert np.any(blocks[6]) and not np.any(blocks[7])  # Neutral fades to silence.
+    assert np.any(blocks[10]) and not np.any(blocks[11])  # Tracking loss also releases.
+    assert np.any(blocks[13]) and closed  # Quitting while a chord is held closes output.
 
 
 def test_custom_gesture_collection_training_and_mapping(
