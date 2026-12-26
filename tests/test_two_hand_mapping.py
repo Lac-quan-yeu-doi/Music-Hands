@@ -370,6 +370,16 @@ def test_utf8_bom_configs_schema_hardening_and_guide_pose_alignment(
     assert msh_main(["test", "mapping", "--all", "--left", "count_1"]) == 2
     assert "cannot combine --all" in capsys.readouterr().err
 
+    # Reject unknown poses even when the opposite hand is neutral or None.
+    assert msh_main(["test", "mapping", "--left", "none", "--right", "bogus_pose"]) == 1
+    assert "Unknown right-hand pose: 'bogus_pose'" in capsys.readouterr().err
+    assert msh_main(["test", "mapping", "--left", "bogus_pose", "--right", "none"]) == 1
+    assert "Unknown left-hand pose: 'bogus_pose'" in capsys.readouterr().err
+    with pytest.raises(ValueError, match="Unknown right-hand pose"):
+        resolve_two_hand_chord(None, "bogus_pose")
+    with pytest.raises(ValueError, match="Unknown left-hand pose"):
+        resolve_two_hand_chord("bogus_pose", None)
+
     # Ensure guided collection POSES and DEFAULT_TWO_HAND_MAPPING stay aligned.
     assert tuple(GUIDE_POSES) == VALID_POSES
     spoken_to_note = {"B-flat": "Bb", "F-sharp": "F#"}
