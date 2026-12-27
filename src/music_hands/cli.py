@@ -6,7 +6,7 @@ import argparse
 import sys
 from collections.abc import Sequence
 
-from music_hands.tasks import audio, device, interface, testing
+from music_hands.tasks import audio, device, interface, rhythm, testing
 from music_hands.tasks.data import collect, inspect, preprocess, validate
 from music_hands.tasks.mapping import show as mapping_show
 from music_hands.tasks.mapping import validate as mapping_validate
@@ -99,6 +99,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run functional checks on components, audio, interfaces, and mappings",
     )
     testing.configure(test_parser)
+
+    rhythm_parser = groups.add_parser(
+        "rhythm",
+        help="List, validate, and create custom rhythm presets and patterns",
+    )
+    rhythm.configure(rhythm_parser)
 
     return parser
 

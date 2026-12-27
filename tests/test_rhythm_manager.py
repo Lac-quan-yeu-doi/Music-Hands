@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 
+from music_hands.cli import main
 from music_hands.core.rhythm import RHYTHM_PRESETS, load_rhythm_file
+from music_hands.core.workspace import get_workspace_root
 from music_hands.tasks.rhythm.manage import (
     create_rhythm_file,
     list_rhythms,
@@ -88,3 +91,86 @@ def test_create_rhythm_rejects_invalid_bpm_pattern_and_escape(tmp_path: Path) ->
             output=outside,
             workspace_root=tmp_path,
         )
+
+
+def test_cli_rhythm_help(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exc_info:
+        main(["rhythm", "--help"])
+    assert exc_info.value.code == 0
+    captured = capsys.readouterr()
+    assert "list" in captured.out
+    assert "validate" in captured.out
+    assert "create" in captured.out
+
+
+def test_cli_rhythm_create_list_validate_roundtrip(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    rhythms_dir = tmp_path / "rhythms"
+    created_file = rhythms_dir / "cli_groove.toml"
+
+    rc_create = main(
+        [
+            "rhythm",
+            "create",
+            "--name",
+            "cli_groove",
+            "--pattern",
+            "X . x -",
+            "--bpm",
+            "115",
+            "--subdivision",
+            "2",
+            "--format",
+            "toml",
+            "--output",
+            str(created_file),
+        ]
+    )
+    assert rc_create == 0
+    assert created_file.is_file()
+    capsys.readouterr()
+
+    rc_validate = main(["rhythm", "validate", str(created_file)])
+    assert rc_validate == 0
+    validate_out = capsys.readouterr().out
+    assert "cli_groove" in validate_out
+    assert "115" in validate_out
+
+    rc_list = main(["rhythm", "list", "--rhythms-dir", str(rhythms_dir), "--json"])
+    assert rc_list == 0
+    list_payload = json.loads(capsys.readouterr().out)
+    assert {item["name"] for item in list_payload["presets"]} == set(RHYTHM_PRESETS)
+    assert [item["name"] for item in list_payload["saved"]] == ["cli_groove"]
+
+
+def test_cli_rhythm_errors_and_workspace_escape(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main(["rhythm", "create", "--name", "bad", "--pattern", "X ?", "--bpm", "100"]) == 1
+    assert "Invalid rhythm step" in capsys.readouterr().err
+
+    assert main(["rhythm", "create", "--name", "bad_bpm", "--pattern", "X .", "--bpm", "300"]) == 1
+    assert "BPM" in capsys.readouterr().err
+
+    outside = get_workspace_root().parent / "escape.json"
+    assert (
+        main(
+            [
+                "rhythm",
+                "create",
+                "--name",
+                "escape",
+                "--pattern",
+                "X .",
+                "--output",
+                str(outside),
+            ]
+        )
+        == 1
+    )
+    assert "escapes workspace" in capsys.readouterr().err
+
+    assert main(["rhythm", "validate", str(outside)]) == 1
+    assert "escapes workspace" in capsys.readouterr().err
