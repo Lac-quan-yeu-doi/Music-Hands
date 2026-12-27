@@ -38,3 +38,38 @@ def test_format_per_hand_lines_single_and_two_hand() -> None:
         "Left: pinch_index (stable)",
         "Right: absent (lost)",
     )
+
+
+def test_app_run_renders_per_hand_hud_lines(monkeypatch, tmp_path) -> None:
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    from music_hands import app, camera
+
+    frames = [
+        SimpleNamespace(
+            image="img1", points=[(0.0, 0.0, 0.0)] * 21, timestamp=0, handedness="Left"
+        ),
+        SimpleNamespace(image="img2", points=None, timestamp=100),
+    ]
+    captured_lines: list[tuple[str, ...]] = []
+
+    @contextmanager
+    def fake_open_hand_camera(*_args, **_kwargs):
+        yield iter(frames)
+
+    def fake_show_frame(_window, _image, lines):
+        captured_lines.append(lines)
+        return ord("q") if len(captured_lines) == 2 else 0
+
+    monkeypatch.setattr(camera, "open_hand_camera", fake_open_hand_camera)
+    monkeypatch.setattr(camera, "show_frame", fake_show_frame)
+    monkeypatch.setattr(app, "recognize_pinch", lambda _pts, _thr: None)
+
+    app.run(0, tmp_path / "model.task", threshold=0.25, stable_ms=0)
+
+    assert len(captured_lines) == 2
+    assert "Left: none (stabilizing)" in captured_lines[0]
+    assert "Right: absent (lost)" in captured_lines[0]
+    assert "Left: absent (lost)" in captured_lines[1]
+    assert "Right: absent (lost)" in captured_lines[1]

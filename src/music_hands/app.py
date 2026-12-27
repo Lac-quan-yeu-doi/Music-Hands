@@ -12,6 +12,7 @@ from music_hands.chords import (
     load_mapping,
 )
 from music_hands.classifier import ChordClassifier
+from music_hands.core.display import HandDisplayStatus, format_per_hand_lines
 from music_hands.core.workspace import WORKSPACE_ROOT
 from music_hands.gestures import GestureStabilizer, recognize_pinch
 
@@ -63,9 +64,25 @@ def run(
                     gesture = recognize_pinch(frame.points, threshold)
                     candidate = CHORDS[gesture].name if gesture else None
                 label = stabilizer.update(candidate, frame.timestamp)
+                handedness = getattr(frame, "handedness", None) or "Right"
+                is_stable = label is not None and label == candidate
+                active_status = HandDisplayStatus(
+                    handedness,
+                    pose=label or candidate,
+                    is_stable=is_stable,
+                    present=True,
+                )
+                if handedness.lower() == "left":
+                    left_status = active_status
+                    right_status = HandDisplayStatus("Right", present=False)
+                else:
+                    left_status = HandDisplayStatus("Left", present=False)
+                    right_status = active_status
             else:
                 stabilizer.reset()
                 label = None
+                left_status = HandDisplayStatus("Left", present=False)
+                right_status = HandDisplayStatus("Right", present=False)
 
             chord = mapping.get(label) if label is not None else None
             chord_text = f"{chord.name}  {' '.join(chord.notes)}" if chord else "None"
@@ -75,8 +92,10 @@ def run(
                 print(f"Gesture: {gesture_text} | Chord: {chord_text}", flush=True)
                 previous_label = label
             status = "Hand detected" if frame.points else "Show one hand to the camera"
+            per_hand_lines = format_per_hand_lines(left_status, right_status)
             lines = (
                 f"{status} | {mode}",
+                *per_hand_lines,
                 f"Gesture: {gesture_text}",
                 f"Chord: {chord_text}",
                 *legend_lines,
