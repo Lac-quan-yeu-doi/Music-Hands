@@ -52,10 +52,7 @@ and a rhythm preset/pattern manager.
 
 ## Carry-Over / Next Sprint
 
-Brainstormed candidates for Sprint 003:
+Selected features for Sprint 003:
 
 - **Unify `--two-hand` & Per-Hand HUD into `msh play`**: Wire `TwoHandRecognizer`, `BeatBarTracker`, and per-hand HUD directly into `msh play` so two-hand playback, rhythm patterns, metronome, and beat/bar display all run together in one command.
 - **Live MIDI Output in `msh play` (`--output audio|midi|both`)**: Connect `msh play` to `core/outputs/midi.py` and `OutputRouter` to drive external hardware synths or DAWs.
-- **Session Recording (`msh play --record`)**: Record played chord events, timestamps, and/or rendered WAV audio to `artifacts/sessions/`.
-- **Chord Progression Practice Guide**: Load a target 4-bar progression (e.g. `C -> G -> Am -> F`) and highlight the current and upcoming chord in the camera preview, advancing with the beat/bar indicator.
-- **Built-in 4/4 Drum Groove**: Add a synthesized kick, snare, and hi-hat backing groove at the selected BPM.
