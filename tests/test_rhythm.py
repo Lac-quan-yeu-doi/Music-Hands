@@ -5,8 +5,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import numpy as np
 import pytest
 
+from music_hands.core.events import ChordChanged, ChordReleased
+from music_hands.core.outputs.audio import AudioConfig
+from music_hands.core.outputs.live_audio import LiveChordSynth
 from music_hands.core.rhythm import (
     RHYTHM_PRESETS,
     RhythmStep,
@@ -113,3 +117,42 @@ def test_iter_block_segments_splits_boundary() -> None:
         (0, 25, 0, RhythmStep.ACCENT, False),
         (25, 25, 1, RhythmStep.REST, True),
     ]
+
+
+def test_live_chord_synth_flat_sustain_when_rhythm_omitted() -> None:
+    config = AudioConfig(sample_rate=44100)
+    synth = LiveChordSynth(config)
+    chord = ChordChanged("C", ("C4", "E4", "G4"), (60, 64, 67), timestamp_ms=0)
+    synth.handle_event(chord)
+    block1 = synth.render(1024)
+    block2 = synth.render(1024)
+    assert float(np.sqrt(np.mean(block1**2))) > 0.01
+    assert float(np.sqrt(np.mean(block2**2))) > 0.01
+
+    synth.handle_event(ChordReleased(timestamp_ms=50))
+    for _ in range(30):
+        tail = synth.render(1024)
+    assert float(np.max(np.abs(tail))) < 1e-4
+
+
+def test_live_chord_synth_rhythm_accents_rests_and_sustains() -> None:
+    config = AudioConfig(sample_rate=44100)
+    # 120 BPM, 2 steps/beat -> 11025 samples per step.
+    pattern = parse_pattern_string("X . x -", bpm=120, steps_per_beat=2, accent_gain=1.5)
+    synth = LiveChordSynth(config, rhythm=pattern)
+    chord = ChordChanged("C", ("C4", "E4", "G4"), (60, 64, 67), timestamp_ms=0)
+    synth.handle_event(chord)
+
+    step0 = synth.render(11025)  # X (accent)
+    step1 = synth.render(11025)  # . (rest)
+    step2 = synth.render(11025)  # x (normal hit)
+    step3 = synth.render(11025)  # - (sustain)
+
+    rms0 = float(np.sqrt(np.mean(step0**2)))
+    rms1_tail = float(np.sqrt(np.mean(step1[-1024:] ** 2)))
+    rms2 = float(np.sqrt(np.mean(step2**2)))
+    rms3 = float(np.sqrt(np.mean(step3**2)))
+
+    assert rms0 > rms2 > 0.01
+    assert rms1_tail < 0.01
+    assert rms3 > 0.01
