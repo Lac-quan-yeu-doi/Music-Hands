@@ -4,11 +4,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from music_hands.chords import CHORDS, NO_CHORD
+from music_hands.chords import NO_CHORD
 from music_hands.classifier import ChordClassifier
 from music_hands.core.chords import DEFAULT_TWO_HAND_MAPPING, Chord, TwoHandMapping
 from music_hands.core.events import ChordChanged, ChordReleased, chord_to_midi_notes
-from music_hands.gestures import GestureStabilizer, Point, recognize_pinch
+from music_hands.gestures import Gesture, GestureStabilizer, Point, recognize_pinch
+
+_PINCH_TO_POSE: dict[Gesture, str] = {
+    Gesture.INDEX: "pinch_index",
+    Gesture.MIDDLE: "pinch_middle",
+    Gesture.RING: "pinch_ring",
+    Gesture.PINKY: "pinch_pinky",
+}
 
 
 @dataclass(frozen=True)
@@ -55,7 +62,7 @@ class TwoHandRecognizer:
             candidate = prediction.label if prediction.label != NO_CHORD else None
         else:
             gesture = recognize_pinch(points, self._pinch_threshold)
-            candidate = CHORDS[gesture].name if gesture else None
+            candidate = _PINCH_TO_POSE[gesture] if gesture else None
         return stabilizer.update(candidate, timestamp_ms)
 
     def process_frame(
