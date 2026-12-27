@@ -18,7 +18,12 @@ from music_hands.core.chords import (
     TwoHandMapping,
     load_two_hand_mapping,
 )
-from music_hands.core.display import HandDisplayStatus, format_per_hand_lines
+from music_hands.core.display import (
+    BeatBarStatus,
+    HandDisplayStatus,
+    format_beat_bar_line,
+    format_per_hand_lines,
+)
 from music_hands.core.two_hand import TwoHandRecognizer
 from music_hands.core.workspace import WORKSPACE_ROOT
 from music_hands.gestures import GestureStabilizer, recognize_pinch
@@ -51,6 +56,7 @@ def run(
     *,
     mirror_input: bool = False,
     on_chord: Callable[[Chord | None, int], None] | None = None,
+    beat_status_provider: Callable[[int], BeatBarStatus | None] | None = None,
 ) -> None:
     from music_hands.camera import open_hand_camera, show_frame
 
@@ -107,8 +113,13 @@ def run(
                 previous_label = label
             status = "Hand detected" if frame.points else "Show one hand to the camera"
             per_hand_lines = format_per_hand_lines(left_status, right_status)
+            beat_status = (
+                beat_status_provider(frame.timestamp) if beat_status_provider is not None else None
+            )
+            beat_lines = (format_beat_bar_line(beat_status),) if beat_status is not None else ()
             lines = (
                 f"{status} | {mode}",
+                *beat_lines,
                 *per_hand_lines,
                 f"Gesture: {gesture_text}",
                 f"Chord: {chord_text}",
@@ -132,6 +143,7 @@ def run_two_hand(
     mapping: TwoHandMapping | None = None,
     *,
     mirror_input: bool = False,
+    beat_status_provider: Callable[[int], BeatBarStatus | None] | None = None,
 ) -> None:
     """Run live two-hand chord recognition and display."""
     from music_hands.camera import open_two_hand_camera, show_frame
