@@ -1,0 +1,69 @@
+"""Tests for the configurable metronome, live audio mixing, and CLI wiring."""
+
+import numpy as np
+import pytest
+
+from music_hands.core.metronome import MetronomeConfig, MetronomeSynth
+
+
+def test_metronome_config_defaults_and_validation() -> None:
+    cfg = MetronomeConfig()
+    assert cfg.bpm == 100.0
+    assert cfg.beats_per_bar == 4
+    assert cfg.volume == 0.5
+
+    MetronomeConfig(bpm=40.0, beats_per_bar=1, volume=0.0)
+    MetronomeConfig(bpm=240.0, beats_per_bar=12, volume=1.0)
+
+    with pytest.raises(ValueError, match="bpm"):
+        MetronomeConfig(bpm=39.9)
+    with pytest.raises(ValueError, match="bpm"):
+        MetronomeConfig(bpm=240.1)
+    with pytest.raises(ValueError, match="beats_per_bar"):
+        MetronomeConfig(beats_per_bar=0)
+    with pytest.raises(ValueError, match="beats_per_bar"):
+        MetronomeConfig(beats_per_bar=13)
+    with pytest.raises(ValueError, match="volume"):
+        MetronomeConfig(volume=-0.01)
+    with pytest.raises(ValueError, match="volume"):
+        MetronomeConfig(volume=1.01)
+
+
+def test_metronome_synth_accented_beat_one_and_bar_beat_tracking() -> None:
+    sample_rate = 44100
+    bpm = 120.0  # 22050 samples per beat
+    samples_per_beat = int(sample_rate * 60.0 / bpm)
+    synth = MetronomeSynth(MetronomeConfig(bpm=bpm, beats_per_bar=3, volume=0.8), sample_rate)
+
+    assert synth.current_bar_beat() == (1, 1)
+
+    beat1 = synth.render(samples_per_beat)
+    assert beat1.dtype == np.float32
+    assert beat1.shape == (samples_per_beat,)
+    assert synth.current_bar_beat() == (1, 2)
+
+    beat2 = synth.render(samples_per_beat)
+    assert synth.current_bar_beat() == (1, 3)
+
+    beat3 = synth.render(samples_per_beat)
+    assert synth.current_bar_beat() == (2, 1)
+
+    beat4_accent = synth.render(samples_per_beat)
+    assert synth.current_bar_beat() == (2, 2)
+
+    # Beat 1 (accented) has higher peak amplitude than regular beats 2 and 3.
+    assert np.max(np.abs(beat1)) > np.max(np.abs(beat2))
+    assert np.max(np.abs(beat1)) > np.max(np.abs(beat3))
+    assert np.allclose(beat1, beat4_accent)
+
+
+def test_metronome_synth_block_size_invariance_and_zero_frames() -> None:
+    cfg = MetronomeConfig(bpm=100.0, beats_per_bar=4, volume=0.5)
+    full = MetronomeSynth(cfg, sample_rate=44100).render(44100)
+    chunked_synth = MetronomeSynth(cfg, sample_rate=44100)
+    assert chunked_synth.render(0).shape == (0,)
+    chunks = [chunked_synth.render(256) for _ in range(44100 // 256)]
+    rem = 44100 % 256
+    if rem:
+        chunks.append(chunked_synth.render(rem))
+    assert np.allclose(full, np.concatenate(chunks))
