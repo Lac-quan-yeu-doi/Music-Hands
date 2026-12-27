@@ -11,6 +11,7 @@ from music_hands.tasks.data import collect, inspect, preprocess, validate
 from music_hands.tasks.mapping import show as mapping_show
 from music_hands.tasks.mapping import validate as mapping_validate
 from music_hands.tasks.model import manage as model_manage
+from music_hands.tasks.performance import play as performance_play
 from music_hands.tasks.training import compare as train_compare
 from music_hands.tasks.training import evaluate as train_evaluate
 from music_hands.tasks.training import pipeline as train_pipeline
@@ -54,6 +55,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     model_parser = groups.add_parser("model", help="List and activate trained models")
     model_manage.configure(model_parser)
+
+    play_parser = groups.add_parser(
+        "play",
+        help="Play virtual-instrument chords from the live single-hand preview",
+    )
+    performance_play.configure(play_parser)
 
     mapping_parser = groups.add_parser(
         "mapping",
