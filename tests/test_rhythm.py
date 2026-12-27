@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from music_hands.cli import build_parser
 from music_hands.core.events import ChordChanged, ChordReleased
 from music_hands.core.outputs.audio import AudioConfig
 from music_hands.core.outputs.live_audio import LiveChordSynth
@@ -156,3 +157,18 @@ def test_live_chord_synth_rhythm_accents_rests_and_sustains() -> None:
     assert rms0 > rms2 > 0.01
     assert rms1_tail < 0.01
     assert rms3 > 0.01
+
+
+def test_cli_play_parses_rhythm_and_bpm() -> None:
+    parser = build_parser()
+    args = parser.parse_args(["play", "--rhythm", "strum", "--bpm", "118"])
+    assert args.group == "play"
+    assert args.rhythm == "strum"
+    assert args.bpm == 118.0
+
+
+def test_cli_play_rejects_out_of_range_bpm() -> None:
+    parser = build_parser()
+    args = parser.parse_args(["play", "--bpm", "300"])
+    with pytest.raises(ValueError, match="--bpm must be between"):
+        args.handler(args)
