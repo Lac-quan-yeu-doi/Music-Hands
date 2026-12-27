@@ -94,3 +94,41 @@ def test_live_chord_synth_mixes_metronome_and_clips() -> None:
     mixed = synth.render(1024)
     assert mixed.dtype == np.float32
     assert np.all(mixed >= -1.0) and np.all(mixed <= 1.0)
+
+
+def test_play_cli_metronome_flags(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    import argparse
+    from contextlib import contextmanager
+
+    from music_hands.chords import DEFAULT_MAPPING
+    from music_hands.tasks.performance import play
+
+    parser = argparse.ArgumentParser()
+    play.configure(parser)
+    args = parser.parse_args(["--metronome", "--bpm", "132", "--beats-per-bar", "3"])
+    assert args.metronome is True
+    assert args.bpm == 132.0
+    assert args.beats_per_bar == 3
+
+    model_file = tmp_path / "hand_landmarker.task"
+    model_file.write_bytes(b"stub")
+    args.model = model_file
+
+    captured: dict[str, object] = {}
+
+    class _DummyClassifier:
+        labels = tuple(DEFAULT_MAPPING.keys())
+
+    @contextmanager
+    def _fake_open_live_audio(config, rhythm=None, metronome=None):
+        captured["metronome"] = metronome
+        yield object()
+
+    monkeypatch.setattr(play, "resolve_workspace_path", lambda p: p)
+    monkeypatch.setattr(play, "resolve_active_model_path", lambda: tmp_path / "cls.json")
+    monkeypatch.setattr(play.ChordClassifier, "load", lambda p: _DummyClassifier())
+    monkeypatch.setattr(play, "open_live_audio", _fake_open_live_audio)
+    monkeypatch.setattr(play.app, "run", lambda **kwargs: None)
+
+    assert play.run(args) == 0
+    assert captured["metronome"] == MetronomeConfig(bpm=132.0, beats_per_bar=3)
