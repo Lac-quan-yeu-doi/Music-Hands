@@ -67,3 +67,30 @@ def test_metronome_synth_block_size_invariance_and_zero_frames() -> None:
     if rem:
         chunks.append(chunked_synth.render(rem))
     assert np.allclose(full, np.concatenate(chunks))
+
+
+def test_live_chord_synth_mixes_metronome_and_clips() -> None:
+    from music_hands.core.events import ChordChanged
+    from music_hands.core.outputs.audio import AudioConfig
+    from music_hands.core.outputs.live_audio import LiveChordSynth
+
+    cfg = AudioConfig(sample_rate=44100)
+    metro = MetronomeConfig(bpm=120.0, beats_per_bar=4, volume=0.8)
+    synth = LiveChordSynth(cfg, metronome=metro)
+
+    # With no chord active, output equals the metronome click track.
+    block = synth.render(1024)
+    assert block.dtype == np.float32
+    assert block.shape == (1024,)
+    assert np.max(np.abs(block)) > 0.0
+    assert np.all(block >= -1.0) and np.all(block <= 1.0)
+
+    # With an active chord, output mixes chord + metronome and stays within [-1.0, 1.0].
+    synth.handle_event(
+        ChordChanged(
+            chord_name="C", notes=("C4", "E4", "G4"), midi_notes=(60, 64, 67), timestamp_ms=0
+        )
+    )
+    mixed = synth.render(1024)
+    assert mixed.dtype == np.float32
+    assert np.all(mixed >= -1.0) and np.all(mixed <= 1.0)
