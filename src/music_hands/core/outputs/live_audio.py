@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from music_hands.core.events import ChordChanged, ChordReleased
+from music_hands.core.metronome import MetronomeConfig, MetronomeSynth
 from music_hands.core.outputs.audio import AudioConfig, SynthesizerAudioAdapter
 from music_hands.core.rhythm import RhythmPattern, RhythmStep
 
@@ -22,7 +23,12 @@ class _Voice:
 class LiveChordSynth:
     """Render attack, sustain, and release in the output device's requested blocks."""
 
-    def __init__(self, config: AudioConfig, rhythm: RhythmPattern | None = None) -> None:
+    def __init__(
+        self,
+        config: AudioConfig,
+        rhythm: RhythmPattern | None = None,
+        metronome: MetronomeConfig | None = None,
+    ) -> None:
         self.synth = SynthesizerAudioAdapter(config)
         rate = config.sample_rate
         spec = self.synth.spec
@@ -30,6 +36,9 @@ class LiveChordSynth:
         self._decay = max(1, round(rate * spec.decay_ms / 1000))
         self._release = max(1, round(rate * spec.release_ms / 1000))
         self._rhythm = rhythm
+        self._metronome = (
+            MetronomeSynth(metronome, sample_rate=rate) if metronome is not None else None
+        )
         self._sample_clock = 0
         self._requested: ChordChanged | None = None
         self._active: _Voice | None = None
@@ -85,6 +94,8 @@ class LiveChordSynth:
                 if self._active is not None:
                     self._voices.append(self._active)
             mix = self._render_voices(frames)
+            if self._metronome is not None:
+                mix += self._metronome.render(frames)
             return np.clip(mix, -1.0, 1.0, out=mix)
 
         if requested is None:
@@ -113,12 +124,16 @@ class LiveChordSynth:
                     self._active = None
             mix[offset : offset + seg_len] = self._render_voices(seg_len)
         self._sample_clock += frames
+        if self._metronome is not None:
+            mix += self._metronome.render(frames)
         return np.clip(mix, -1.0, 1.0, out=mix)
 
 
 @contextmanager
 def open_live_audio(
-    config: AudioConfig, rhythm: RhythmPattern | None = None
+    config: AudioConfig,
+    rhythm: RhythmPattern | None = None,
+    metronome: MetronomeConfig | None = None,
 ) -> Iterator[LiveChordSynth]:
     """Open a low-latency output stream and shut it down with the preview."""
     try:
@@ -126,7 +141,7 @@ def open_live_audio(
     except (ImportError, OSError) as error:
         raise RuntimeError(f"Could not load the live audio backend: {error}") from error
 
-    synth = LiveChordSynth(config, rhythm=rhythm)
+    synth = LiveChordSynth(config, rhythm=rhythm, metronome=metronome)
     device = config.device
     if device is not None and device.isdecimal():
         device = int(device)
